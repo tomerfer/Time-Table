@@ -1,0 +1,5 @@
+{
+  "name": "שיבוץ אולמות / מגרשי ספורט",
+  "description": "A comprehensive sports facility management system featuring schedule conflict detection, resource management, and RTL support for Hebrew users.",
+  "requestFramePermissions": []
+}
