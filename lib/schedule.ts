@@ -78,7 +78,17 @@ function hslToHex(h: number, s: number, l: number): string {
     .toUpperCase()
 }
 
-export type TeacherColor = { bg: string; border: string; text: string; hexBg: string }
+export type TeacherColor = {
+  bg: string
+  border: string
+  text: string
+  /** Word export: soft cell fill. */
+  hexBg: string
+  /** Word export: strong accent (borders, bullets). */
+  hexStrong: string
+  /** Word export: deep shade, white text on it stays readable. */
+  hexDeep: string
+}
 
 // 12 hues spread around the colour wheel so neighbouring teachers never look alike.
 const HUES = [212, 145, 28, 280, 350, 180, 48, 255, 95, 320, 5, 195]
@@ -88,7 +98,9 @@ function colorFromHue(hue: number): TeacherColor {
     bg: `hsl(${hue} 85% 95%)`,
     border: `hsl(${hue} 70% 50%)`,
     text: `hsl(${hue} 60% 26%)`,
-    hexBg: hslToHex(hue, 80, 90),
+    hexBg: hslToHex(hue, 80, 92),
+    hexStrong: hslToHex(hue, 70, 45),
+    hexDeep: hslToHex(hue, 65, 28),
   }
 }
 

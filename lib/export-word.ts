@@ -32,76 +32,75 @@ type Lookup = {
 
 type Entity = { id: string; name: string }
 
-// A4 landscape, 0.5" margins → 15398 twips of usable width.
-const TIME_COL = 1500
-const DAY_COL = Math.floor((15398 - TIME_COL) / 5)
+// ---------- Page geometry (A4 landscape, twips) ----------
+const PAGE_W = 16838
+const MARGIN_X = 680
+const CONTENT_W = PAGE_W - MARGIN_X * 2
+const TIME_COL = 1450
+const DAY_COL = Math.floor((CONTENT_W - TIME_COL) / 5)
+const TABLE_W = TIME_COL + DAY_COL * 5
 
-const INK = "1E1B4B"
-const INK_SOFT = "6B6F86"
-const GRID = "C5C9DB"
-const HEAD_FILL = "1E1B4B"
-const TIME_FILL = "EEF0F7"
-const NOTE_FILL = "FEF6DA"
-const NOTE_INK = "8A5A00"
+// ---------- Palette (every text colour has strong contrast with its fill) ----------
+const INK = "1E1B4B" // titles and names
+const TEXT = "334155" // secondary text on light fills
+const MUTED = "475569" // lesson content
+const BRAND = "3730A3" // facility pages, shared notes
+const BRAND_SOFT = "E0E7FF"
+const TIME_FILL = "EEF2FF"
+const TIME_INK = "312E81"
+const NOTE_FILL = "FEF3C7"
+const NOTE_INK = "92400E"
+const ZEBRA = "F8FAFC"
+const GRID = "CBD5E1"
+const WHITE = "FFFFFF"
+// One colour per weekday (Sunday to Thursday); all deep enough for white text.
+const DAY_FILLS = ["4338CA", "0F766E", "B45309", "BE185D", "6D28D9"]
 
-const line = { style: BorderStyle.SINGLE, size: 6, color: GRID }
-const borders = { top: line, bottom: line, left: line, right: line }
+const line = (color = GRID, size = 6) => ({ style: BorderStyle.SINGLE, size, color })
+const NONE = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" }
 
-function run(text: string, opts: { bold?: boolean; color?: string; size?: number; italics?: boolean; ltr?: boolean } = {}) {
+type RunOpts = { bold?: boolean; color?: string; size?: number; italics?: boolean; ltr?: boolean; fill?: string }
+
+function run(text: string, o: RunOpts = {}) {
   return new TextRun({
     text,
-    rightToLeft: !opts.ltr,
+    rightToLeft: !o.ltr,
     font: "Arial",
-    size: opts.size ?? 18,
-    bold: opts.bold,
-    color: opts.color,
-    italics: opts.italics,
+    size: o.size ?? 18,
+    bold: o.bold,
+    italics: o.italics,
+    color: o.color ?? INK,
+    shading: o.fill ? { type: ShadingType.CLEAR, color: "auto", fill: o.fill } : undefined,
   })
 }
 
 type Align = (typeof AlignmentType)[keyof typeof AlignmentType]
 
-function para(children: TextRun[], opts: { align?: Align; after?: number } = {}) {
+function para(children: TextRun[], o: { align?: Align; before?: number; after?: number } = {}) {
   return new Paragraph({
     bidirectional: true,
-    alignment: opts.align ?? AlignmentType.CENTER,
-    spacing: { after: opts.after ?? 0, before: 0 },
+    alignment: o.align ?? AlignmentType.CENTER,
+    spacing: { before: o.before ?? 0, after: o.after ?? 0 },
     children,
   })
 }
 
-function cell(children: Paragraph[], opts: { width: number; fill?: string }) {
+function cell(children: Paragraph[], o: { width: number; fill?: string; topAccent?: string; borders?: "none" }) {
+  const borders =
+    o.borders === "none"
+      ? { top: NONE, bottom: NONE, left: NONE, right: NONE }
+      : { top: o.topAccent ? line(o.topAccent, 24) : line(), bottom: line(), left: line(), right: line() }
   return new TableCell({
     borders,
-    width: { size: opts.width, type: WidthType.DXA },
+    width: { size: o.width, type: WidthType.DXA },
     verticalAlign: VerticalAlign.CENTER,
-    shading: opts.fill ? { fill: opts.fill, type: ShadingType.CLEAR, color: "auto" } : undefined,
-    margins: { top: 50, bottom: 50, left: 80, right: 80 },
-    children: children.length ? children : [para([run("")])],
+    shading: o.fill ? { fill: o.fill, type: ShadingType.CLEAR, color: "auto" } : undefined,
+    margins: { top: 60, bottom: 60, left: 90, right: 90 },
+    children: children.length ? children : [para([run("", { size: 4 })])],
   })
 }
 
-/** What a booking shows inside a cell: the hall in a teacher's timetable, the teacher in a hall's timetable. */
-const SHARED_NOTE = "חולק את האולם עם קבוצה נוספת"
-const SHARED_INK = "4338CA"
-
-function bookingParagraphs(b: Booking, mode: ExportMode, lookup: Lookup, shared: boolean): Paragraph[] {
-  const group = GROUP_TYPES.find((g) => g.value === b.groupType)?.label
-  const grade = `${lookup.grade(b.gradeId)}${group ? ` · ${group}` : ""}`
-  const out: Paragraph[] = []
-  if (mode === "teacher") {
-    out.push(para([run(grade, { bold: true, color: INK, size: 19 })]))
-    out.push(
-      para([run(b.hallId ? lookup.hall(b.hallId) : "מתקן לא נבחר", { color: b.hallId ? INK_SOFT : "B42318", size: 16 })]),
-    )
-    if (shared) out.push(para([run(`↔ ${SHARED_NOTE}`, { bold: true, color: SHARED_INK, size: 15 })]))
-  } else {
-    // Teacher and class on one line, so two groups still fit in one cell.
-    out.push(para([run(lookup.teacher(b.teacherId), { bold: true, color: INK, size: 18 }), run(`  ${grade}`, { color: INK_SOFT, size: 15 })]))
-  }
-  if (b.lessonContent) out.push(para([run(b.lessonContent, { italics: true, color: INK_SOFT, size: 15 })]))
-  return out
-}
+const groupLabel = (b: Booking) => GROUP_TYPES.find((g) => g.value === b.groupType)?.label
 
 async function loadLogo(): Promise<Uint8Array | null> {
   try {
@@ -113,34 +112,122 @@ async function loadLogo(): Promise<Uint8Array | null> {
   }
 }
 
+// ---------- Page banner: logo, name, week, lesson count ----------
+
+function banner(title: string, subtitle: string, count: number, accent: string, logo: Uint8Array | null) {
+  const LOGO_W = 1500
+  const STAT_W = 2300
+  const MAIN_W = TABLE_W - LOGO_W - STAT_W
+  return new Table({
+    width: { size: TABLE_W, type: WidthType.DXA },
+    columnWidths: [LOGO_W, MAIN_W, STAT_W],
+    visuallyRightToLeft: true,
+    borders: { top: NONE, bottom: NONE, left: NONE, right: NONE, insideHorizontal: NONE, insideVertical: NONE },
+    rows: [
+      new TableRow({
+        height: { value: 1050, rule: HeightRule.ATLEAST },
+        children: [
+          cell(
+            logo
+              ? [
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: [new ImageRun({ type: "png", data: logo, transformation: { width: 58, height: 58 } })],
+                  }),
+                ]
+              : [],
+            { width: LOGO_W, fill: WHITE, borders: "none" },
+          ),
+          cell(
+            [
+              para([run(title, { bold: true, color: WHITE, size: 44 })], { align: AlignmentType.START }),
+              para([run(subtitle, { color: "E0E7FF", size: 20 })], { align: AlignmentType.START, before: 40 }),
+            ],
+            { width: MAIN_W, fill: accent, borders: "none" },
+          ),
+          cell(
+            [
+              para([run(String(count), { bold: true, color: WHITE, size: 44, ltr: true })]),
+              para([run(count === 1 ? "שיעור השבוע" : "שיעורים השבוע", { color: "E0E7FF", size: 18 })]),
+            ],
+            { width: STAT_W, fill: accent, borders: "none" },
+          ),
+        ],
+      }),
+    ],
+  })
+}
+
+// ---------- Cell content ----------
+
+function teacherCell(b: Booking, lookup: Lookup, shared: boolean): Paragraph[] {
+  const group = groupLabel(b)
+  const out = [
+    para([run(lookup.grade(b.gradeId), { bold: true, size: 22 }), run(group ? `  ·  ${group}` : "", { color: TEXT, size: 18 })]),
+    para(
+      b.hallId
+        ? [run(lookup.hall(b.hallId), { bold: true, color: TEXT, size: 18 })]
+        : [run("  מתקן לא נבחר  ", { bold: true, color: "9F1239", size: 16, fill: "FFE4E6" })],
+      { before: 20 },
+    ),
+  ]
+  if (shared) {
+    out.push(para([run("  ↔ חולק את האולם עם קבוצה נוספת  ", { bold: true, color: BRAND, size: 15, fill: BRAND_SOFT })], { before: 40 }))
+  }
+  if (b.lessonContent) out.push(para([run(b.lessonContent, { italics: true, color: MUTED, size: 16 })], { before: 30 }))
+  return out
+}
+
+function hallCell(b: Booking, lookup: Lookup, color: TeacherColor, compact: boolean, divider: boolean): Paragraph[] {
+  const group = groupLabel(b)
+  const grade = `${lookup.grade(b.gradeId)}${group ? ` · ${group}` : ""}`
+  const name = run(lookup.teacher(b.teacherId), { bold: true, size: 21 })
+  // Two groups in one cell: dot + teacher + class on one line, a dotted rule above the second group.
+  const first = compact
+    ? new Paragraph({
+        bidirectional: true,
+        alignment: AlignmentType.CENTER,
+        spacing: { before: divider ? 50 : 0, after: 0 },
+        border: divider ? { top: { style: BorderStyle.DOTTED, size: 6, color: "A5B4FC", space: 3 } } : undefined,
+        children: [run("● ", { color: color.hexStrong, size: 20 }), name, run(`   ${grade}`, { color: TEXT, size: 17 })],
+      })
+    : para([name])
+  const out = [first]
+  if (!compact) out.push(para([run(grade, { color: TEXT, size: 17 })]))
+  if (b.lessonContent) out.push(para([run(b.lessonContent, { italics: true, color: MUTED, size: 15 })]))
+  return out
+}
+
+// ---------- The timetable ----------
+
 function timetable(
   entity: Entity,
   mode: ExportMode,
   days: Date[],
   hours: LessonHour[],
-  bookings: Booking[],
+  week: Booking[],
   notes: DayNote[],
   lookup: Lookup,
   colorOf: (teacherId: string) => TeacherColor,
 ): Table {
   const dates = days.map(toISODate)
-  const mine = bookings.filter((b) => (mode === "teacher" ? b.teacherId === entity.id : b.hallId === entity.id))
+  const mine = week.filter((b) => (mode === "teacher" ? b.teacherId === entity.id : b.hallId === entity.id))
   const noteOf = (date: string) => notes.find((n) => n.date === date)?.note ?? ""
   const hasNotes = dates.some((d) => noteOf(d))
 
   const rows: TableRow[] = [
     new TableRow({
       tableHeader: true,
-      height: { value: 520, rule: HeightRule.ATLEAST },
+      height: { value: 600, rule: HeightRule.ATLEAST },
       children: [
-        cell([para([run("שעה", { bold: true, color: "FFFFFF", size: 18 })])], { width: TIME_COL, fill: HEAD_FILL }),
-        ...days.map((d) =>
+        cell([para([run("שעה", { bold: true, color: WHITE, size: 20 })])], { width: TIME_COL, fill: INK }),
+        ...days.map((d, i) =>
           cell(
             [
-              para([run(`יום ${DAY_NAMES[d.getDay()]}`, { bold: true, color: "FFFFFF", size: 20 })]),
-              para([run(format(d, "d/M"), { color: "C7C9F5", size: 16 })]),
+              para([run(`יום ${DAY_NAMES[d.getDay()]}`, { bold: true, color: WHITE, size: 22 })]),
+              para([run(format(d, "d/M"), { bold: true, color: WHITE, size: 17, ltr: true })]),
             ],
-            { width: DAY_COL, fill: HEAD_FILL },
+            { width: DAY_COL, fill: DAY_FILLS[i % DAY_FILLS.length] },
           ),
         ),
       ],
@@ -151,72 +238,99 @@ function timetable(
     rows.push(
       new TableRow({
         tableHeader: true,
+        height: { value: 380, rule: HeightRule.ATLEAST },
         children: [
-          cell([para([run("הערות", { bold: true, color: NOTE_INK, size: 16 })])], { width: TIME_COL, fill: NOTE_FILL }),
+          cell([para([run("הערות", { bold: true, color: NOTE_INK, size: 17 })])], { width: TIME_COL, fill: NOTE_FILL }),
           ...dates.map((date) =>
-            cell([para([run(noteOf(date), { color: NOTE_INK, size: 16, bold: true })])], { width: DAY_COL, fill: NOTE_FILL }),
+            cell([para([run(noteOf(date), { bold: true, color: NOTE_INK, size: 17 })])], {
+              width: DAY_COL,
+              fill: noteOf(date) ? NOTE_FILL : "FFFBEB",
+            }),
           ),
         ],
       }),
     )
   }
 
-  for (const hour of hours) {
+  hours.forEach((hour, rowIndex) => {
+    const zebra = rowIndex % 2 === 1 ? ZEBRA : WHITE
     rows.push(
       new TableRow({
         cantSplit: true,
-        height: { value: 640, rule: HeightRule.ATLEAST },
+        height: { value: 620, rule: HeightRule.ATLEAST },
         children: [
           cell(
             [
-              para([run(`שיעור ${hour.label}`, { bold: true, color: INK, size: 18 })]),
-              // Times are a left-to-right run, so Word shows 08:00–08:45 and not the reverse.
-              para([run(`${hour.start}–${hour.end}`, { color: INK_SOFT, size: 16, ltr: true })]),
+              para([run(`שיעור ${hour.label}`, { bold: true, color: TIME_INK, size: 20 })]),
+              para([run(`${hour.start}–${hour.end}`, { color: TEXT, size: 16, ltr: true })]),
             ],
             { width: TIME_COL, fill: TIME_FILL },
           ),
           ...dates.map((date) => {
             const items = mine.filter((b) => b.date === date && b.hourId === hour.id)
-            if (items.length === 0) return cell([], { width: DAY_COL })
-            const fill =
-              mode === "teacher"
-                ? colorOf(entity.id).hexBg
-                : items.length === 1
-                  ? colorOf(items[0].teacherId).hexBg
-                  : "EEF0FB"
-            const children: Paragraph[] = []
-            // A facility page shows the shared note once, above the two groups.
-            if (mode === "hall" && items.length > 1) {
-              children.push(para([run(`↔ ${items.length} קבוצות חולקות את האולם`, { bold: true, color: SHARED_INK, size: 15 })]))
+            if (items.length === 0) return cell([], { width: DAY_COL, fill: zebra })
+
+            if (mode === "teacher") {
+              const c = colorOf(entity.id)
+              const children = items.flatMap((b) =>
+                teacherCell(
+                  b,
+                  lookup,
+                  !!b.hallId &&
+                    week.some((o) => o.id !== b.id && o.date === b.date && o.hourId === b.hourId && o.hallId === b.hallId),
+                ),
+              )
+              return cell(children, { width: DAY_COL, fill: c.hexBg, topAccent: c.hexStrong })
             }
-            items.forEach((b, i) => {
-              if (i > 0) children.push(new Paragraph({ spacing: { before: 0, after: 0 }, border: { top: { style: BorderStyle.DOTTED, size: 4, color: "B9BDD3", space: 1 } }, children: [new TextRun({ text: "", size: 2 })] }))
-              const shared =
-                mode === "teacher" &&
-                !!b.hallId &&
-                bookings.some((o) => o.id !== b.id && o.date === b.date && o.hourId === b.hourId && o.hallId === b.hallId)
-              children.push(...bookingParagraphs(b, mode, lookup, shared))
-            })
-            return cell(children, { width: DAY_COL, fill })
+
+            if (items.length === 1) {
+              const c = colorOf(items[0].teacherId)
+              return cell(hallCell(items[0], lookup, c, false, false), { width: DAY_COL, fill: c.hexBg, topAccent: c.hexStrong })
+            }
+            const children: Paragraph[] = [
+              para([run(`  ↔ ${items.length} קבוצות חולקות את האולם  `, { bold: true, color: WHITE, size: 15, fill: BRAND })], {
+                after: 30,
+              }),
+            ]
+            items.forEach((b, i) => children.push(...hallCell(b, lookup, colorOf(b.teacherId), true, i > 0)))
+            return cell(children, { width: DAY_COL, fill: "F5F3FF", topAccent: BRAND })
           }),
         ],
       }),
     )
-  }
+  })
 
   return new Table({
-    width: { size: TIME_COL + DAY_COL * 5, type: WidthType.DXA },
+    width: { size: TABLE_W, type: WidthType.DXA },
     columnWidths: [TIME_COL, ...days.map(() => DAY_COL)],
     visuallyRightToLeft: true,
-    borders: { top: line, bottom: line, left: line, right: line, insideHorizontal: line, insideVertical: line },
+    borders: {
+      top: line(),
+      bottom: line(),
+      left: line(),
+      right: line(),
+      insideHorizontal: line(),
+      insideVertical: line(),
+    },
     rows,
   })
 }
 
+/** Colour key of the teachers on a facility page. */
+function legend(teacherIds: string[], lookup: Lookup, colorOf: (teacherId: string) => TeacherColor) {
+  const runs: TextRun[] = [run("מורים:  ", { bold: true, color: TEXT, size: 16 })]
+  teacherIds.forEach((id, i) => {
+    if (i > 0) runs.push(run("     ", { size: 16 }))
+    runs.push(run("● ", { color: colorOf(id).hexStrong, size: 20 }), run(lookup.teacher(id), { bold: true, size: 16 }))
+  })
+  return para(runs, { align: AlignmentType.START, before: 120 })
+}
+
 /**
- * Downloads a Word file with one designed timetable page per teacher or per hall
- * (days across, lesson hours down, the day notes under the day names).
- * Teachers / halls with no bookings in the week are left out. Returns the number of pages.
+ * Downloads a Word file with one designed timetable page per teacher or per facility
+ * (A4 landscape: a coloured banner, days across, lesson hours down, the day notes
+ * under the day names). Teachers / facilities with no lessons that week are left out.
+ * Returns the number of pages.
  */
 export async function exportTimetables(opts: {
   mode: ExportMode
@@ -237,28 +351,28 @@ export async function exportTimetables(opts: {
 
   const logo = await loadLogo()
   const range = `${format(days[0], "d בMMMM", { locale: he })} – ${format(days[days.length - 1], "d בMMMM yyyy", { locale: he })}`
-  const kind = mode === "teacher" ? "מערכת שעות מורה" : "מערכת שעות מתקן"
+  const kind = mode === "teacher" ? "מערכת שעות אישית" : "מערכת שעות מתקן"
 
   const children: (Paragraph | Table)[] = []
   pages.forEach((entity, i) => {
-    const count = week.filter((b) => keyOf(b) === entity.id).length
+    const mine = week.filter((b) => keyOf(b) === entity.id)
+    const accent = mode === "teacher" ? colorOf(entity.id).hexDeep : BRAND
+    if (i > 0) {
+      children.push(new Paragraph({ pageBreakBefore: true, spacing: { before: 0, after: 0 }, children: [run("", { size: 2 })] }))
+    }
     children.push(
-      new Paragraph({
-        bidirectional: true,
-        alignment: AlignmentType.START,
-        pageBreakBefore: i > 0,
-        spacing: { after: 0 },
-        children: [
-          ...(logo ? [new ImageRun({ type: "png", data: logo, transformation: { width: 56, height: 56 } }), run("   ")] : []),
-          run(entity.name, { bold: true, color: INK, size: 40 }),
-        ],
-      }),
-      para([run(`${kind} · ${range} · ${count === 1 ? "שיעור אחד" : `${count} שיעורים`}`, { color: INK_SOFT, size: 20 })], {
-        align: AlignmentType.START,
-        after: 200,
-      }),
+      banner(entity.name, `${kind} · ${range}`, mine.length, accent, logo),
+      para([run("", { size: 8 })], { after: 80 }),
       timetable(entity, mode, days, hours, week, notes, lookup, colorOf),
-      para([run('שיבוץ מתקנים · צוות חנ"ג · תיכון אור', { color: "A0A3B8", size: 14 })], { align: AlignmentType.END }),
+    )
+    if (mode === "hall") {
+      const ids = [...new Set(mine.map((b) => b.teacherId))].sort((a, b) =>
+        lookup.teacher(a).localeCompare(lookup.teacher(b), "he"),
+      )
+      children.push(legend(ids, lookup, colorOf))
+    }
+    children.push(
+      para([run('שיבוץ מתקנים · צוות חנ"ג · תיכון אור', { color: "94A3B8", size: 14 })], { align: AlignmentType.END, before: 60 }),
     )
   })
 
@@ -268,7 +382,7 @@ export async function exportTimetables(opts: {
         properties: {
           page: {
             size: { orientation: PageOrientation.LANDSCAPE },
-            margin: { top: 600, right: 720, bottom: 500, left: 720 },
+            margin: { top: 520, right: MARGIN_X, bottom: 420, left: MARGIN_X },
           },
         },
         children,
