@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import {
   AlertTriangle,
   CalendarCheck,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -33,6 +34,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -40,6 +42,7 @@ import type { Booking, LessonHour } from "@/lib/types"
 import type { TeacherColor } from "@/lib/schedule"
 import {
   findClosure,
+  HALL_CAPACITY,
   hallChangesLocked,
   initialWeekStart,
   israelNow,
@@ -49,7 +52,7 @@ import {
   toISODate,
   weekStartOf,
 } from "@/lib/schedule"
-import { exportWeekToWord } from "@/lib/export-word"
+import { type ExportMode, exportTimetables } from "@/lib/export-word"
 import { cn } from "@/lib/utils"
 
 type Slot = { date: string; hourId: string; booking?: Booking }
@@ -74,7 +77,7 @@ function weekLabel(weekStart: Date) {
 }
 
 export default function SchedulePage() {
-  const { hours, bookings, teachers, halls, grades, hallClosures, copyLastWeek, getDayNote } = useData()
+  const { hours, bookings, teachers, halls, grades, hallClosures, dayNotes, copyLastWeek, getDayNote } = useData()
 
   const [weekStart, setWeekStart] = useState<Date>(() => initialWeekStart())
   const [teacherFilter, setTeacherFilter] = useState("all")
@@ -156,7 +159,7 @@ export default function SchedulePage() {
       if (!b.hallId) return "noHall"
       const hour = hourById.get(b.hourId)
       if (hour && findClosure(hallClosures, b.hallId, b.date, hour)) return "closed"
-      if ((counts.get(`${b.date}|${b.hourId}|${b.hallId}`) ?? 0) > 1) return "doubleBooked"
+      if ((counts.get(`${b.date}|${b.hourId}|${b.hallId}`) ?? 0) > HALL_CAPACITY) return "doubleBooked"
       return null
     }
   }, [weekBookings, hallClosures, hourById])
@@ -188,15 +191,42 @@ export default function SchedulePage() {
   const locked = today ? hallChangesLocked() : false
   const setupMissing = hours.length === 0 || teachers.length === 0 || halls.length === 0 || grades.length === 0
 
-  const exportWord = async () => {
+  /** One designed timetable page per teacher / per hall. A teacher or hall chosen in the filter exports only that one. */
+  const exportWord = async (mode: ExportMode) => {
+    const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "he")
+    const entities =
+      mode === "teacher"
+        ? teachers.filter((t) => teacherFilter === "all" || t.id === teacherFilter).sort(byName)
+        : halls.filter((h) => hallFilter === "all" || h.id === hallFilter).sort(byName)
     try {
-      const count = await exportWeekToWord(days, hours, visible, names, colorOf)
-      toast.success(count ? `הקובץ ירד (${count} שיבוצים)` : "הקובץ ירד, אבל אין בו שיבוצים")
+      const pages = await exportTimetables({ mode, entities, days, hours, bookings, notes: dayNotes, lookup: names, colorOf })
+      const what = mode === "teacher" ? "מורים" : "מתקנים"
+      if (pages === 0) toast.info(`אין שיבוצים לייצוא בשבוע הזה`)
+      else toast.success(pages === 1 ? "הקובץ ירד" : `הקובץ ירד · ${pages} ${what}, עמוד לכל אחד`)
     } catch (e) {
       console.error(e)
       toast.error("הייצוא ל-Word נכשל")
     }
   }
+
+  const exportItems = (
+    <>
+      <DropdownMenuItem onSelect={() => exportWord("teacher")} className="rounded-xl py-2.5">
+        <Users />
+        <div>
+          <div>{teacherFilter !== "all" ? `מערכת של ${names.teacher(teacherFilter)}` : "לפי מורה"}</div>
+          <div className="text-xs text-muted-foreground">{teacherFilter !== "all" ? "עמוד אחד" : "עמוד לכל מורה"}</div>
+        </div>
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => exportWord("hall")} className="rounded-xl py-2.5">
+        <MapPin />
+        <div>
+          <div>{hallFilter !== "all" ? `מערכת של ${names.hall(hallFilter)}` : "לפי מתקן"}</div>
+          <div className="text-xs text-muted-foreground">{hallFilter !== "all" ? "עמוד אחד" : "עמוד לכל מתקן"}</div>
+        </div>
+      </DropdownMenuItem>
+    </>
+  )
 
   const openNew = (date: string, hourId: string) => setSlot({ date, hourId })
   const openEdit = (b: Booking) => setSlot({ date: b.date, hourId: b.hourId, booking: b })
@@ -249,10 +279,19 @@ export default function SchedulePage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={exportWord} className={cn(GLASS, "hidden sm:inline-flex")}>
-              <FileDown />
-              ייצוא ל-Word
-            </Button>
+            <DropdownMenu dir="rtl">
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className={cn(GLASS, "hidden sm:inline-flex")}>
+                  <FileDown />
+                  ייצוא ל-Word
+                  <ChevronDown className="size-3.5 opacity-70" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60 rounded-2xl p-1.5">
+                <DropdownMenuLabel className="text-xs text-muted-foreground">מערכת שעות מעוצבת ל-Word</DropdownMenuLabel>
+                {exportItems}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <DropdownMenu dir="rtl">
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="icon" className={GLASS} aria-label="פעולות נוספות">
@@ -266,10 +305,11 @@ export default function SchedulePage() {
                     לשבוע הנוכחי
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem onSelect={exportWord} className="rounded-xl py-2.5 sm:hidden">
-                  <FileDown />
-                  ייצוא ל-Word
-                </DropdownMenuItem>
+                <div className="sm:hidden">
+                  <DropdownMenuLabel className="text-xs text-muted-foreground">ייצוא ל-Word</DropdownMenuLabel>
+                  {exportItems}
+                  <DropdownMenuSeparator />
+                </div>
                 <DropdownMenuItem onSelect={() => window.print()} className="rounded-xl py-2.5">
                   <Printer />
                   הדפסה

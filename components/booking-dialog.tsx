@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { format } from "date-fns"
 import { he } from "date-fns/locale"
-import { AlertTriangle, Ban, CalendarPlus, Check, KeyRound, Lock, Pencil, Trash2 } from "lucide-react"
+import { AlertTriangle, Ban, CalendarPlus, Check, Info, KeyRound, Lock, Pencil, Trash2, Users } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -73,6 +73,10 @@ export function BookingDialog({ open, onClose, date, hourId, existingBooking, de
     [halls, date, hour, bookings, hallClosures, existingBooking?.id],
   )
 
+  const selectedStatus = hallOptions.find((o) => o.hall.id === hallId)?.status.kind
+  // Moving into a hall that already has two groups is blocked (keeping an old over-full booking as it is is allowed).
+  const hallBlocked = selectedStatus === "full" && hallId !== existingBooking?.hallId
+
   const teacherName = (id: string) => teachers.find((t) => t.id === id)?.name ?? "מורה אחר"
   const teacherClash = teacherId
     ? bookings.find((b) => b.date === date && b.hourId === hourId && b.teacherId === teacherId && b.id !== existingBooking?.id)
@@ -89,7 +93,7 @@ export function BookingDialog({ open, onClose, date, hourId, existingBooking, de
 
   const save = async () => {
     setTriedSave(true)
-    if (!teacherId || !gradeId) return
+    if (!teacherId || !gradeId || hallBlocked) return
     setSaving(true)
     const data = { date, hourId, teacherId, gradeId, groupType, hallId, lessonContent: lessonContent.trim() }
     try {
@@ -234,7 +238,8 @@ export function BookingDialog({ open, onClose, date, hourId, existingBooking, de
                 {hallOptions.map(({ hall, status }) => {
                   const selected = hallId === hall.id
                   const closed = status.kind === "closed"
-                  const disabled = locked || (closed && !selected)
+                  const full = status.kind === "full"
+                  const disabled = locked || ((closed || full) && !selected)
                   return (
                     <button
                       key={hall.id}
@@ -247,7 +252,7 @@ export function BookingDialog({ open, onClose, date, hourId, existingBooking, de
                         "relative flex min-h-[64px] flex-col items-start justify-center rounded-2xl border-2 px-3.5 py-2 text-start transition duration-200",
                         selected ? "border-primary bg-accent shadow-[0_8px_20px_-12px_var(--brand-glow)]" : "border-border/70 bg-card hover:border-primary/40 hover:shadow-soft",
                         disabled && !selected && "cursor-not-allowed opacity-55 hover:border-border",
-                        closed && "bg-muted",
+                        (closed || full) && "bg-muted",
                       )}
                     >
                       <span className="pe-5 text-sm font-semibold leading-tight">{hall.name}</span>
@@ -255,15 +260,21 @@ export function BookingDialog({ open, onClose, date, hourId, existingBooking, de
                         className={cn(
                           "mt-0.5 flex items-center gap-1 text-xs",
                           status.kind === "free" && "text-success",
-                          status.kind === "taken" && "text-warning-foreground",
-                          status.kind === "closed" && "text-destructive",
+                          status.kind === "shared" && "text-accent-foreground",
+                          (status.kind === "closed" || status.kind === "full") && "text-destructive",
                         )}
                       >
                         {status.kind === "free" && "פנוי"}
-                        {status.kind === "taken" && (
+                        {status.kind === "shared" && (
                           <>
-                            <AlertTriangle className="size-3" />
-                            תפוס · {status.bookings.map((b) => teacherName(b.teacherId)).join(", ")}
+                            <Users className="size-3 shrink-0" />
+                            <span className="truncate">משותף · {status.bookings.map((b) => teacherName(b.teacherId)).join(", ")}</span>
+                          </>
+                        )}
+                        {status.kind === "full" && (
+                          <>
+                            <Ban className="size-3 shrink-0" />
+                            <span className="truncate">מלא · 2 קבוצות</span>
                           </>
                         )}
                         {status.kind === "closed" && (
@@ -282,9 +293,14 @@ export function BookingDialog({ open, onClose, date, hourId, existingBooking, de
                   )
                 })}
               </div>
-              {hallOptions.find((o) => o.hall.id === hallId)?.status.kind === "taken" && (
-                <Notice tone="warning" className="mt-2">
-                  המתקן כבר משובץ בשעה הזו. ודאו עם המורה השני שיש מקום לשתי הקבוצות.
+              {selectedStatus === "shared" && (
+                <Notice tone="info" className="mt-2">
+                  המתקן יהיה משותף לשתי קבוצות בשעה הזו. זה המקסימום, קבוצה שלישית לא תוכל להשתבץ.
+                </Notice>
+              )}
+              {selectedStatus === "full" && (
+                <Notice tone="danger" className="mt-2">
+                  כבר יש 2 קבוצות במתקן הזה בשעה הזו. בחרו מתקן אחר.
                 </Notice>
               )}
               {hallOptions.find((o) => o.hall.id === hallId)?.status.kind === "closed" && (
@@ -319,7 +335,7 @@ export function BookingDialog({ open, onClose, date, hourId, existingBooking, de
               <Button variant="outline" size="lg" onClick={onClose} className="flex-1 sm:flex-none" disabled={saving}>
                 ביטול
               </Button>
-              <Button size="lg" onClick={save} className="flex-1 sm:min-w-36 sm:flex-none" disabled={saving}>
+              <Button size="lg" onClick={save} className="flex-1 sm:min-w-36 sm:flex-none" disabled={saving || hallBlocked}>
                 {saving ? "שומר…" : existingBooking ? "שמירת שינויים" : "שיבוץ"}
               </Button>
             </div>
@@ -374,17 +390,18 @@ function Field({
   )
 }
 
-function Notice({ tone, className, children }: { tone: "warning" | "danger"; className?: string; children: React.ReactNode }) {
+function Notice({ tone, className, children }: { tone: "warning" | "danger" | "info"; className?: string; children: React.ReactNode }) {
   return (
     <p
       className={cn(
         "flex items-start gap-2 rounded-lg px-3 py-2 text-sm",
         tone === "warning" && "bg-warning-soft text-warning-foreground",
         tone === "danger" && "bg-destructive/10 text-destructive",
+        tone === "info" && "bg-accent text-accent-foreground",
         className,
       )}
     >
-      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+      {tone === "info" ? <Info className="mt-0.5 size-4 shrink-0" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" />}
       <span>{children}</span>
     </p>
   )

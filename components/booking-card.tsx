@@ -82,7 +82,7 @@ export function BookingCard({ booking, teacherName, gradeName, hallName, issue, 
         )}
         <span className="truncate">
           {issue === "noHall" ? "צריך לבחור מתקן" : hallName}
-          {issue === "doubleBooked" && " · תפוס פעמיים"}
+          {issue === "doubleBooked" && " · יותר מ-2 קבוצות"}
           {issue === "closed" && " · סגור"}
         </span>
       </div>

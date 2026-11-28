@@ -124,10 +124,14 @@ export function findClosure(
   })
 }
 
+/** Two groups may share a hall in the same lesson; a third may not. */
+export const HALL_CAPACITY = 2
+
 export type HallStatus =
   | { kind: "free" }
   | { kind: "closed"; closure: HallClosure }
-  | { kind: "taken"; bookings: Booking[] }
+  | { kind: "shared"; bookings: Booking[] }
+  | { kind: "full"; bookings: Booking[] }
 
 export function hallStatus(
   hall: Hall,
@@ -144,7 +148,8 @@ export function hallStatus(
   const taken = bookings.filter(
     (b) => b.hallId === hall.id && b.date === date && b.hourId === hour?.id && b.id !== ignoreBookingId,
   )
-  return taken.length ? { kind: "taken", bookings: taken } : { kind: "free" }
+  if (taken.length >= HALL_CAPACITY) return { kind: "full", bookings: taken }
+  return taken.length ? { kind: "shared", bookings: taken } : { kind: "free" }
 }
 
 export function describeClosure(c: HallClosure): string {

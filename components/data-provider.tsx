@@ -60,6 +60,7 @@ const DataContext = createContext<DataContextType | undefined>(undefined)
 const EMPTY: AllData = { teachers: [], halls: [], grades: [], hours: [], bookings: [], dayNotes: [], hallClosures: [] }
 
 const SAVE_ERROR = "השמירה נכשלה. בדקו את החיבור לאינטרנט ונסו שוב."
+const HALL_FULL = "המתקן כבר מלא בשעה הזו (2 קבוצות). בחרו מתקן אחר."
 
 const sortHours = (hours: LessonHour[]) => [...hours].sort((a, b) => a.start.localeCompare(b.start))
 
@@ -93,17 +94,25 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     async (change: (d: AllData) => AllData, save: () => Promise<unknown>, success?: string) => {
       const before = dataRef.current
       setData((d) => change(d))
+      let result: unknown
       try {
-        await save()
-        if (success) toast.success(success)
+        result = await save()
       } catch (error) {
         console.error(error)
         setData(before)
         toast.error(SAVE_ERROR)
         throw error
       }
+      if (result && typeof result === "object" && "error" in result && result.error) {
+        setData(before)
+        toast.error(result.error === "hall_full" ? HALL_FULL : SAVE_ERROR)
+        // Someone else may have just taken the place: refresh so the screen shows it.
+        reload()
+        throw new Error(String(result.error))
+      }
+      if (success) toast.success(success)
     },
-    [],
+    [reload],
   )
 
   const quiet = (p: Promise<void>) => p.catch(() => undefined)
