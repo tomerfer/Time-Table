@@ -8,6 +8,7 @@ import { toast } from "sonner"
 import { AlertTriangle, RefreshCw } from "lucide-react"
 import type { Teacher, Hall, Grade, LessonHour, Booking, HallClosure, DayNote } from "@/lib/types"
 import { parseISODate, toISODate } from "@/lib/schedule"
+import { vacationOn } from "@/lib/school-calendar"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -61,6 +62,7 @@ const EMPTY: AllData = { teachers: [], halls: [], grades: [], hours: [], booking
 
 const SAVE_ERROR = "השמירה נכשלה. בדקו את החיבור לאינטרנט ונסו שוב."
 const HALL_FULL = "המתקן כבר מלא בשעה הזו (2 קבוצות). בחרו מתקן אחר."
+const VACATION = "אין לימודים ביום הזה לפי לוח החופשות של משרד החינוך, לא ניתן לשבץ."
 
 const sortHours = (hours: LessonHour[]) => [...hours].sort((a, b) => a.start.localeCompare(b.start))
 
@@ -105,7 +107,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
       if (result && typeof result === "object" && "error" in result && result.error) {
         setData(before)
-        toast.error(result.error === "hall_full" ? HALL_FULL : SAVE_ERROR)
+        toast.error(result.error === "hall_full" ? HALL_FULL : result.error === "vacation" ? VACATION : SAVE_ERROR)
         // Someone else may have just taken the place: refresh so the screen shows it.
         reload()
         throw new Error(String(result.error))
@@ -207,12 +209,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           e.gradeId === b.gradeId &&
           e.groupType === b.groupType,
       )
-      if (!exists) fresh.push({ ...b, id: uuidv4(), date, hallId: "" })
+      // Official holidays (lib/school-calendar.ts) are skipped.
+      if (!exists && !vacationOn(date)) fresh.push({ ...b, id: uuidv4(), date, hallId: "" })
     }
-    const skipped = lastWeek.length - fresh.length
+    const onVacation = lastWeek.filter((b) => vacationOn(toISODate(addDays(parseISODate(b.date), 7)))).length
+    const skipped = lastWeek.length - fresh.length - onVacation
 
     if (fresh.length === 0) {
-      toast.info("כל השיבוצים מהשבוע הקודם כבר קיימים בשבוע הזה")
+      toast.info(onVacation ? "אין מה להעתיק: הימים האלה הם חופשה לפי לוח משרד החינוך, או שהשיבוצים כבר קיימים" : "כל השיבוצים מהשבוע הקודם כבר קיימים בשבוע הזה")
       return
     }
 
@@ -220,7 +224,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       optimistic(
         (d) => ({ ...d, bookings: [...d.bookings, ...fresh] }),
         () => addBookingsAction(fresh),
-        `הועתקו ${fresh.length} שיבוצים, בלי מתקנים${skipped ? ` (${skipped} כבר היו קיימים)` : ""}. כל מורה בוחר מתקן.`,
+        `הועתקו ${fresh.length} שיבוצים, בלי מתקנים${skipped ? ` (${skipped} כבר היו קיימים)` : ""}${onVacation ? ` · ${onVacation} לא הועתקו כי הם בימי חופשה` : ""}. כל מורה בוחר מתקן.`,
       ),
     )
   }

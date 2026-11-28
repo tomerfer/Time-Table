@@ -14,6 +14,8 @@ import {
   FileDown,
   LayoutGrid,
   Lock,
+  Palmtree,
+  Info,
   MapPin,
   Users,
   MoreVertical,
@@ -53,6 +55,7 @@ import {
   toISODate,
   weekStartOf,
 } from "@/lib/schedule"
+import { calendarFor, SCHOOL_CALENDAR_SOURCE, vacationOn } from "@/lib/school-calendar"
 import { type ExportMode, exportTimetablesPdf } from "@/lib/export-pdf"
 import { cn } from "@/lib/utils"
 
@@ -243,7 +246,14 @@ export default function SchedulePage() {
     </>
   )
 
-  const openNew = (date: string, hourId: string) => setSlot({ date, hourId })
+  const openNew = (date: string, hourId: string) => {
+    const vacation = vacationOn(date)
+    if (vacation) {
+      toast.info(`אין לימודים ביום הזה (${vacation.title}), לא ניתן לשבץ.`)
+      return
+    }
+    setSlot({ date, hourId })
+  }
   const openEdit = (b: Booking) => setSlot({ date: b.date, hourId: b.hourId, booking: b })
 
   return (
@@ -437,6 +447,7 @@ export default function SchedulePage() {
                 const date = toISODate(d)
                 const count = visible.filter((b) => b.date === date).length
                 const isToday = today ? isSameDay(d, today) : false
+                const vacation = vacationOn(date)
                 return (
                   <button
                     key={date}
@@ -445,13 +456,17 @@ export default function SchedulePage() {
                     onClick={() => setMobileDay(i)}
                     className={cn(
                       "relative flex flex-col items-center rounded-2xl py-2.5 transition duration-200",
-                      mobileDay === i ? "bg-brand text-white shadow-[0_8px_18px_-8px_var(--brand-glow)]" : "text-foreground active:bg-muted",
+                      mobileDay === i
+                        ? "bg-brand text-white shadow-[0_8px_18px_-8px_var(--brand-glow)]"
+                        : vacation
+                          ? "bg-rose-50 text-rose-900"
+                          : "text-foreground active:bg-muted",
                     )}
                   >
                     <span className="text-[11px] font-semibold opacity-80">{DAY_NAMES[d.getDay()]}</span>
                     <span className="text-xl font-extrabold leading-tight tabular-nums">{format(d, "d")}</span>
                     <span className={cn("text-[10px]", mobileDay === i ? "opacity-90" : "text-muted-foreground")}>
-                      {count ? `${count} שיבוצים` : "פנוי"}
+                      {vacation ? "חופשה" : count ? `${count} שיבוצים` : "פנוי"}
                     </span>
                     {isToday && mobileDay !== i && <span className="absolute top-1.5 size-1.5 rounded-full bg-primary" />}
                   </button>
@@ -459,8 +474,12 @@ export default function SchedulePage() {
               })}
             </div>
 
+            <CalendarChips date={toISODate(days[mobileDay])} size="lg" />
             <DayNoteBar date={toISODate(days[mobileDay])} note={getDayNote(toISODate(days[mobileDay]))} onEdit={setNoteDate} />
 
+            {vacationOn(toISODate(days[mobileDay])) && visible.every((b) => b.date !== toISODate(days[mobileDay])) ? (
+              <VacationCard title={vacationOn(toISODate(days[mobileDay]))?.title ?? ""} />
+            ) : (
             <div className="overflow-hidden rounded-[22px] border border-border/70 bg-card shadow-soft">
               {hours.map((hour) => (
                 <MobileHourRow
@@ -474,9 +493,11 @@ export default function SchedulePage() {
                   sharedOf={sharedOf}
                   onAdd={openNew}
                   onEdit={openEdit}
+                  vacation={!!vacationOn(toISODate(days[mobileDay]))}
                 />
               ))}
             </div>
+            )}
           </section>
 
           {/* ---------- Desktop / tablet: the whole week ---------- */}
@@ -493,12 +514,14 @@ export default function SchedulePage() {
                 const date = toISODate(d)
                 const isToday = today ? isSameDay(d, today) : false
                 const note = getDayNote(date)
+                const vacation = vacationOn(date)
                 return (
                   <div
                     key={date}
                     className={cn(
                       "sticky top-0 z-20 border-b border-e border-border/60 bg-card/95 p-2 backdrop-blur last:border-e-0 lg:p-3",
                       isToday && "bg-accent/95",
+                      vacation && "bg-rose-50/95",
                     )}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -521,6 +544,7 @@ export default function SchedulePage() {
                         <NotebookPen className="size-4" />
                       </Button>
                     </div>
+                    <CalendarChips date={date} />
                     {note && (
                       <button
                         type="button"
@@ -547,10 +571,15 @@ export default function SchedulePage() {
                     const date = toISODate(d)
                     const items = cellBookings(date, hour.id)
                     const isToday = today ? isSameDay(d, today) : false
+                    const vacation = vacationOn(date)
                     return (
                       <div
                         key={date}
-                        className={cn("group/cell relative min-h-[88px] min-w-0 border-b border-e border-border/60 p-1 last:border-e-0 lg:p-2", isToday && "bg-accent/40")}
+                        className={cn(
+                          "group/cell relative min-h-[88px] min-w-0 border-b border-e border-border/60 p-1 last:border-e-0 lg:p-2",
+                          isToday && "bg-accent/40",
+                          vacation && "bg-[repeating-linear-gradient(135deg,#fff1f2_0_10px,#fff_10px_20px)]",
+                        )}
                       >
                         <div className="space-y-1.5">
                           {items.map((b) => (
@@ -567,6 +596,11 @@ export default function SchedulePage() {
                             />
                           ))}
                         </div>
+                        {vacation ? (
+                          items.length === 0 && (
+                            <div className="grid h-[70px] place-items-center text-xs font-bold text-rose-400">חופשה</div>
+                          )
+                        ) : (
                         <button
                           type="button"
                           onClick={() => openNew(date, hour.id)}
@@ -579,6 +613,7 @@ export default function SchedulePage() {
                           <Plus className="size-4" />
                           שיבוץ
                         </button>
+                        )}
                       </div>
                     )
                   })}
@@ -683,6 +718,49 @@ function CourtLines() {
   )
 }
 
+/** Official Ministry of Education calendar entries for a day (holidays, memorial days, fast days). */
+function CalendarChips({ date, size = "sm" }: { date: string; size?: "sm" | "lg" }) {
+  const entries = calendarFor(date)
+  if (entries.length === 0) return null
+  return (
+    <div className={cn("flex flex-col gap-1", size === "sm" ? "mt-1.5" : "")}>
+      {entries.map((e) => (
+        <a
+          key={e.title}
+          href={SCHOOL_CALENDAR_SOURCE.url}
+          target="_blank"
+          rel="noreferrer"
+          title={`${e.title} · מקור: ${SCHOOL_CALENDAR_SOURCE.title}`}
+          className={cn(
+            "flex items-start gap-1.5 rounded-lg font-bold ring-1",
+            size === "sm" ? "px-2 py-1 text-[11px] leading-snug" : "px-3 py-2.5 text-sm",
+            e.kind === "vacation" ? "bg-rose-50 text-rose-800 ring-rose-200" : "bg-sky-50 text-sky-900 ring-sky-200",
+          )}
+        >
+          {e.kind === "vacation" ? (
+            <Palmtree className={cn("shrink-0", size === "sm" ? "mt-px size-3" : "mt-0.5 size-4")} />
+          ) : (
+            <Info className={cn("shrink-0", size === "sm" ? "mt-px size-3" : "mt-0.5 size-4")} />
+          )}
+          <span>{e.kind === "vacation" ? `חופשה · ${e.title}` : e.title}</span>
+        </a>
+      ))}
+    </div>
+  )
+}
+
+function VacationCard({ title }: { title: string }) {
+  return (
+    <div className="flex flex-col items-center gap-2 rounded-[22px] bg-[repeating-linear-gradient(135deg,#fff1f2_0_14px,#fff_14px_28px)] p-8 text-center ring-1 ring-rose-200">
+      <span className="grid size-12 place-items-center rounded-2xl bg-rose-100 text-rose-700">
+        <Palmtree className="size-6" />
+      </span>
+      <div className="text-lg font-extrabold text-rose-900">אין לימודים</div>
+      <div className="text-sm font-semibold text-rose-800">{title}</div>
+    </div>
+  )
+}
+
 function DayNoteBar({ date, note, onEdit }: { date: string; note: string; onEdit: (d: string) => void }) {
   if (!note) {
     return (
@@ -718,7 +796,9 @@ function MobileHourRow({
   sharedOf,
   onAdd,
   onEdit,
+  vacation,
 }: {
+  vacation?: boolean
   hour: LessonHour
   date: string
   items: Booking[]
@@ -750,6 +830,7 @@ function MobileHourRow({
             onClick={() => onEdit(b)}
           />
         ))}
+        {!vacation && (
         <button
           type="button"
           onClick={() => onAdd(date, hour.id)}
@@ -761,6 +842,7 @@ function MobileHourRow({
           <Plus className="size-4" />
           שיבוץ
         </button>
+        )}
       </div>
     </div>
   )

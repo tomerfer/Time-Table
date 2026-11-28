@@ -3,6 +3,7 @@
 import { neon } from "@neondatabase/serverless"
 import type { Teacher, Hall, Grade, LessonHour, Booking, DayNote, HallClosure } from "@/lib/types"
 import { devStore } from "@/lib/dev-store"
+import { vacationOn } from "@/lib/school-calendar"
 
 function connectionString() {
   return (
@@ -217,7 +218,7 @@ export async function removeLessonHourAction(id: string) {
 // ---------- Bookings ----------
 
 /** Result of a booking save. Errors are returned (not thrown) so the app can show the real reason. */
-export type SaveResult = { error?: "hall_full" }
+export type SaveResult = { error?: "hall_full" | "vacation" }
 
 const HALL_CAPACITY = 2
 
@@ -247,6 +248,8 @@ async function hallIsFull(booking: Booking): Promise<boolean> {
 }
 
 export async function addBookingAction(booking: Booking): Promise<SaveResult> {
+  // No new bookings on official school holidays (lib/school-calendar.ts).
+  if (vacationOn(booking.date)) return { error: "vacation" }
   if (await hallIsFull(booking)) return { error: "hall_full" }
   if (useDevStore()) {
     devStore().bookings.push({ ...booking })

@@ -5,6 +5,7 @@ import { he } from "date-fns/locale"
 import type { Booking, DayNote, LessonHour } from "@/lib/types"
 import { GROUP_TYPES } from "@/lib/types"
 import { DAY_NAMES, type TeacherColor, toISODate } from "@/lib/schedule"
+import { calendarFor, vacationOn } from "@/lib/school-calendar"
 
 /** teacher / hall: a page each. all: one overview page of every teacher and facility. */
 export type PrintMode = "teacher" | "hall" | "all"
@@ -166,7 +167,7 @@ function Page({ entity, props }: { entity: { id: string; name: string }; props: 
   const dates = days.map(toISODate)
   const mine = mode === "all" ? week : week.filter((b) => (mode === "teacher" ? b.teacherId === entity.id : b.hallId === entity.id))
   const noteOf = (date: string) => notes.find((n) => n.date === date)?.note ?? ""
-  const hasNotes = dates.some((d) => noteOf(d))
+  const hasNotes = dates.some((d) => noteOf(d) || calendarFor(d).length > 0)
   const accent: TeacherColor | null = mode === "teacher" ? colorOf(entity.id) : null
   const heroBg = accent ? accent.bg : LAVENDER.bg
   const heroInk = accent ? accent.text : LAVENDER.ink
@@ -234,15 +235,29 @@ function Page({ entity, props }: { entity: { id: string; name: string }; props: 
         {hasNotes && (
           <>
             <div className="grid place-items-center rounded-xl bg-amber-100 text-[11.5px] font-bold text-amber-900">הערות</div>
-            {dates.map((date) =>
-              noteOf(date) ? (
-                <div key={date} className="grid place-items-center rounded-xl bg-amber-100 px-2 py-1 text-center text-[11.5px] font-bold leading-snug text-amber-900">
-                  {noteOf(date)}
+            {dates.map((date) => {
+              const official = calendarFor(date)
+              if (!official.length && !noteOf(date)) return <div key={date} />
+              return (
+                <div key={date} className="flex flex-col justify-center gap-1">
+                  {official.map((e) => (
+                    <div
+                      key={e.title}
+                      className={
+                        e.kind === "vacation"
+                          ? "rounded-xl bg-rose-100 px-2 py-1 text-center text-[11.5px] font-extrabold leading-snug text-rose-900"
+                          : "rounded-xl bg-sky-100 px-2 py-1 text-center text-[11px] font-bold leading-snug text-sky-900"
+                      }
+                    >
+                      {e.kind === "vacation" ? `חופשה · ${e.title}` : e.title}
+                    </div>
+                  ))}
+                  {noteOf(date) && (
+                    <div className="rounded-xl bg-amber-100 px-2 py-1 text-center text-[11.5px] font-bold leading-snug text-amber-900">{noteOf(date)}</div>
+                  )}
                 </div>
-              ) : (
-                <div key={date} />
-              ),
-            )}
+              )
+            })}
           </>
         )}
 
@@ -256,7 +271,17 @@ function Page({ entity, props }: { entity: { id: string; name: string }; props: 
             </div>
             {dates.map((date) => {
               const items = mine.filter((b) => b.date === date && b.hourId === hour.id)
-              if (items.length === 0) return <div key={date} className="rounded-xl bg-slate-50 ring-1 ring-slate-100" />
+              if (items.length === 0) {
+                return vacationOn(date) ? (
+                  <div
+                    key={date}
+                    className="rounded-xl ring-1 ring-rose-100"
+                    style={{ background: "repeating-linear-gradient(135deg,#FFF1F2 0 9px,#FFFFFF 9px 18px)" }}
+                  />
+                ) : (
+                  <div key={date} className="rounded-xl bg-slate-50 ring-1 ring-slate-100" />
+                )
+              }
               if (mode === "all") {
                 return (
                   <div key={date} className="flex flex-col justify-center gap-[3px] rounded-xl bg-white/70 p-1 ring-1 ring-slate-100">
