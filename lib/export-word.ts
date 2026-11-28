@@ -76,13 +76,16 @@ function cell(children: Paragraph[], opts: { width: number; fill?: string }) {
     width: { size: opts.width, type: WidthType.DXA },
     verticalAlign: VerticalAlign.CENTER,
     shading: opts.fill ? { fill: opts.fill, type: ShadingType.CLEAR, color: "auto" } : undefined,
-    margins: { top: 70, bottom: 70, left: 90, right: 90 },
+    margins: { top: 50, bottom: 50, left: 80, right: 80 },
     children: children.length ? children : [para([run("")])],
   })
 }
 
 /** What a booking shows inside a cell: the hall in a teacher's timetable, the teacher in a hall's timetable. */
-function bookingParagraphs(b: Booking, mode: ExportMode, lookup: Lookup): Paragraph[] {
+const SHARED_NOTE = "חולק את האולם עם קבוצה נוספת"
+const SHARED_INK = "4338CA"
+
+function bookingParagraphs(b: Booking, mode: ExportMode, lookup: Lookup, shared: boolean): Paragraph[] {
   const group = GROUP_TYPES.find((g) => g.value === b.groupType)?.label
   const grade = `${lookup.grade(b.gradeId)}${group ? ` · ${group}` : ""}`
   const out: Paragraph[] = []
@@ -91,9 +94,10 @@ function bookingParagraphs(b: Booking, mode: ExportMode, lookup: Lookup): Paragr
     out.push(
       para([run(b.hallId ? lookup.hall(b.hallId) : "מתקן לא נבחר", { color: b.hallId ? INK_SOFT : "B42318", size: 16 })]),
     )
+    if (shared) out.push(para([run(`↔ ${SHARED_NOTE}`, { bold: true, color: SHARED_INK, size: 15 })]))
   } else {
-    out.push(para([run(lookup.teacher(b.teacherId), { bold: true, color: INK, size: 19 })]))
-    out.push(para([run(grade, { color: INK_SOFT, size: 16 })]))
+    // Teacher and class on one line, so two groups still fit in one cell.
+    out.push(para([run(lookup.teacher(b.teacherId), { bold: true, color: INK, size: 18 }), run(`  ${grade}`, { color: INK_SOFT, size: 15 })]))
   }
   if (b.lessonContent) out.push(para([run(b.lessonContent, { italics: true, color: INK_SOFT, size: 15 })]))
   return out
@@ -161,7 +165,7 @@ function timetable(
     rows.push(
       new TableRow({
         cantSplit: true,
-        height: { value: 760, rule: HeightRule.ATLEAST },
+        height: { value: 640, rule: HeightRule.ATLEAST },
         children: [
           cell(
             [
@@ -181,9 +185,17 @@ function timetable(
                   ? colorOf(items[0].teacherId).hexBg
                   : "EEF0FB"
             const children: Paragraph[] = []
+            // A facility page shows the shared note once, above the two groups.
+            if (mode === "hall" && items.length > 1) {
+              children.push(para([run(`↔ ${items.length} קבוצות חולקות את האולם`, { bold: true, color: SHARED_INK, size: 15 })]))
+            }
             items.forEach((b, i) => {
-              if (i > 0) children.push(para([run("—", { color: "A0A3B8", size: 14 })]))
-              children.push(...bookingParagraphs(b, mode, lookup))
+              if (i > 0) children.push(new Paragraph({ spacing: { before: 0, after: 0 }, border: { top: { style: BorderStyle.DOTTED, size: 4, color: "B9BDD3", space: 1 } }, children: [new TextRun({ text: "", size: 2 })] }))
+              const shared =
+                mode === "teacher" &&
+                !!b.hallId &&
+                bookings.some((o) => o.id !== b.id && o.date === b.date && o.hourId === b.hourId && o.hallId === b.hallId)
+              children.push(...bookingParagraphs(b, mode, lookup, shared))
             })
             return cell(children, { width: DAY_COL, fill })
           }),

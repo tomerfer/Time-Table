@@ -148,13 +148,19 @@ export default function SchedulePage() {
   const weekDates = useMemo(() => new Set(days.map(toISODate)), [days])
   const weekBookings = useMemo(() => bookings.filter((b) => weekDates.has(b.date)), [bookings, weekDates])
 
-  const issueOf = useMemo(() => {
+  const hallCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const b of weekBookings) {
       if (!b.hallId) continue
       const key = `${b.date}|${b.hourId}|${b.hallId}`
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
+    return counts
+  }, [weekBookings])
+  const sharedOf = (b: Booking) => !!b.hallId && (hallCounts.get(`${b.date}|${b.hourId}|${b.hallId}`) ?? 0) > 1
+
+  const issueOf = useMemo(() => {
+    const counts = hallCounts
     return (b: Booking): BookingIssue => {
       if (!b.hallId) return "noHall"
       const hour = hourById.get(b.hourId)
@@ -162,7 +168,7 @@ export default function SchedulePage() {
       if ((counts.get(`${b.date}|${b.hourId}|${b.hallId}`) ?? 0) > HALL_CAPACITY) return "doubleBooked"
       return null
     }
-  }, [weekBookings, hallClosures, hourById])
+  }, [hallCounts, hallClosures, hourById])
 
   const visible = useMemo(
     () =>
@@ -456,6 +462,7 @@ export default function SchedulePage() {
                   names={names}
                   issueOf={issueOf}
                   colorOf={colorOf}
+                  sharedOf={sharedOf}
                   onAdd={openNew}
                   onEdit={openEdit}
                 />
@@ -546,6 +553,7 @@ export default function SchedulePage() {
                               hallName={names.hall(b.hallId)}
                               issue={issueOf(b)}
                               color={colorOf(b.teacherId)}
+                              shared={sharedOf(b)}
                               onClick={() => openEdit(b)}
                             />
                           ))}
@@ -698,6 +706,7 @@ function MobileHourRow({
   names,
   issueOf,
   colorOf,
+  sharedOf,
   onAdd,
   onEdit,
 }: {
@@ -707,6 +716,7 @@ function MobileHourRow({
   names: { teacher: (id: string) => string; grade: (id: string) => string; hall: (id: string) => string }
   issueOf: (b: Booking) => BookingIssue
   colorOf: (teacherId: string) => TeacherColor
+  sharedOf: (b: Booking) => boolean
   onAdd: (date: string, hourId: string) => void
   onEdit: (b: Booking) => void
 }) {
@@ -727,6 +737,7 @@ function MobileHourRow({
             hallName={names.hall(b.hallId)}
             issue={issueOf(b)}
             color={colorOf(b.teacherId)}
+            shared={sharedOf(b)}
             onClick={() => onEdit(b)}
           />
         ))}

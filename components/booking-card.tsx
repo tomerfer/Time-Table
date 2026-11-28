@@ -1,6 +1,6 @@
 "use client"
 
-import { AlertTriangle, Ban, MapPin } from "lucide-react"
+import { AlertTriangle, Ban, MapPin, Users } from "lucide-react"
 import type { Booking } from "@/lib/types"
 import { GROUP_TYPES } from "@/lib/types"
 import type { TeacherColor } from "@/lib/schedule"
@@ -15,6 +15,8 @@ type Props = {
   hallName: string
   issue: BookingIssue
   color: TeacherColor
+  /** Another group uses the same hall in this lesson. */
+  shared?: boolean
   onClick: () => void
 }
 
@@ -37,7 +39,7 @@ export function Avatar({ name, color, className }: { name: string; color: Teache
   )
 }
 
-export function BookingCard({ booking, teacherName, gradeName, hallName, issue, color, onClick }: Props) {
+export function BookingCard({ booking, teacherName, gradeName, hallName, issue, color, shared, onClick }: Props) {
   const group = GROUP_TYPES.find((g) => g.value === booking.groupType)?.label
 
   return (
@@ -86,6 +88,13 @@ export function BookingCard({ booking, teacherName, gradeName, hallName, issue, 
           {issue === "closed" && " · סגור"}
         </span>
       </div>
+
+      {shared && issue === null && (
+        <div className="relative mt-1 flex items-center gap-1 text-[11px] font-semibold text-accent-foreground">
+          <Users className="size-3 shrink-0" />
+          <span className="truncate">חולק את האולם עם קבוצה נוספת</span>
+        </div>
+      )}
 
       {booking.lessonContent && (
         <div className="relative mt-1.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">{booking.lessonContent}</div>
