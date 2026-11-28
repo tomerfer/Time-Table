@@ -4,31 +4,42 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  /* Premium palette: deep ink navy + electric indigo, on a cool porcelain page */
+  --background: oklch(0.972 0.007 265);
+  --foreground: oklch(0.2 0.035 268);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.2 0.035 268);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --popover-foreground: oklch(0.2 0.035 268);
+  --primary: oklch(0.52 0.22 270);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.95 0.015 270);
+  --secondary-foreground: oklch(0.3 0.06 270);
+  --muted: oklch(0.96 0.008 270);
+  --muted-foreground: oklch(0.52 0.025 268);
+  --accent: oklch(0.95 0.03 272);
+  --accent-foreground: oklch(0.42 0.18 272);
+  --destructive: oklch(0.6 0.21 22);
+  --destructive-foreground: oklch(0.99 0 0);
+  --warning: oklch(0.78 0.15 72);
+  --warning-soft: oklch(0.97 0.045 88);
+  --warning-foreground: oklch(0.47 0.12 58);
+  --success: oklch(0.6 0.14 160);
+  --success-soft: oklch(0.965 0.04 160);
+  --border: oklch(0.92 0.01 270);
+  --input: oklch(0.89 0.012 270);
+  --ring: oklch(0.55 0.22 270);
+  --ink: oklch(0.2 0.06 272);
+  --ink-2: oklch(0.27 0.09 275);
+  --brand-from: oklch(0.56 0.22 262);
+  --brand-to: oklch(0.5 0.25 292);
+  --brand-glow: oklch(0.52 0.24 275 / 0.55);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --radius: 0.625rem;
+  --radius: 1rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -75,8 +86,14 @@
 }
 
 @theme inline {
-  --font-sans: "Geist", "Geist Fallback";
-  --font-mono: "Geist Mono", "Geist Mono Fallback";
+  --font-sans: var(--font-heebo), system-ui, sans-serif;
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -124,135 +141,97 @@
   }
 }
 
-/* Fixed print styles to show schedule table in landscape mode */
+@utility bg-brand {
+  background-image: linear-gradient(135deg, var(--brand-from), var(--brand-to));
+}
+
+@utility text-brand {
+  background-image: linear-gradient(135deg, var(--brand-from), var(--brand-to));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@utility bg-ink-hero {
+  background-color: var(--ink);
+  background-image:
+    radial-gradient(120% 140% at 100% 0%, oklch(0.5 0.24 285 / 0.55), transparent 55%),
+    radial-gradient(90% 120% at 0% 100%, oklch(0.55 0.2 250 / 0.45), transparent 60%),
+    linear-gradient(160deg, var(--ink-2), var(--ink));
+}
+
+@utility shadow-soft {
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.04),
+    0 8px 24px -12px rgb(15 23 42 / 0.12);
+}
+
+@utility shadow-lift {
+  box-shadow:
+    0 2px 4px rgb(15 23 42 / 0.05),
+    0 16px 32px -14px rgb(15 23 42 / 0.25);
+}
+
+@layer base {
+  body {
+    background-image:
+      radial-gradient(60rem 30rem at 100% -10%, oklch(0.9 0.06 275 / 0.55), transparent 70%),
+      radial-gradient(50rem 30rem at -10% 10%, oklch(0.93 0.05 230 / 0.5), transparent 70%);
+    background-attachment: fixed;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
+  }
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* Print: only the weekly grid, landscape, colours kept */
 @media print {
   @page {
     size: A4 landscape;
-    margin: 0.3cm;
+    margin: 0.6cm;
   }
-
+  html,
   body {
+    background: white !important;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
-    margin: 0 !important;
-    padding: 0 !important;
   }
-
-  /* Hide all UI controls and navigation */
-  .no-print,
-  button,
-  .group-hover\:opacity-100,
-  nav,
-  header,
-  .space-y-6 > div:first-child {
+  .no-print {
     display: none !important;
   }
-
-  /* Make container take full page without shadows */
-  #schedule-print-container {
+  .print-only {
     display: block !important;
-    overflow: visible !important;
-    box-shadow: none !important;
-    border: none !important;
-    border-radius: 0 !important;
-    background: white !important;
-    margin: 0 !important;
+  }
+  main {
     padding: 0 !important;
+    max-width: none !important;
+  }
+  #schedule-grid {
+    overflow: visible !important;
     max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
   }
-
-  /* Scale down to fit entire schedule on one page */
-  #schedule-table {
-    transform: scale(0.52);
-    transform-origin: top right;
-    width: 192%;
-    page-break-inside: avoid;
-  }
-
-  /* Minimize cell padding and font sizes */
-  #schedule-table .flex {
-    font-size: 6.5px !important;
-  }
-
-  #schedule-table .w-32 {
-    width: 70px !important;
-    padding: 1px 3px !important;
-  }
-
-  #schedule-table .flex-1 {
-    min-width: 140px !important;
-    padding: 1px 2px !important;
-  }
-
-  /* Header sizes */
-  #schedule-table .sticky .text-sm {
-    font-size: 8px !important;
-  }
-
-  #schedule-table .sticky .text-xs {
-    font-size: 6px !important;
-  }
-
-  /* Time column styling */
-  #schedule-table .text-lg {
-    font-size: 9px !important;
-    font-weight: 600 !important;
-  }
-
-  #schedule-table .text-muted-foreground {
-    font-size: 6px !important;
-  }
-
-  /* Booking card styling */
-  #schedule-table .space-y-1 > div {
-    padding: 2px 3px !important;
-    margin-bottom: 1px !important;
-    font-size: 6.5px !important;
-  }
-
-  #schedule-table .font-semibold {
-    font-size: 7px !important;
-  }
-
-  /* Remove borders and shadows for cleaner print */
-  #schedule-table .border {
-    border-width: 0.5px !important;
-  }
-
-  #schedule-table .rounded,
-  #schedule-table .rounded-lg {
-    border-radius: 2px !important;
-  }
-
-  /* Ensure colors are preserved */
-  * {
-    color-adjust: exact !important;
-    -webkit-print-color-adjust: exact !important;
-  }
-
-  /* Remove sticky positioning for print */
-  .sticky {
+  #schedule-grid .sticky {
     position: static !important;
   }
-
-  /* Remove all spacing */
-  .space-y-6,
-  .space-y-4,
-  .space-y-2,
-  .gap-4,
-  .gap-2 {
-    gap: 0 !important;
-    margin: 0 !important;
+  #schedule-grid .grid-row {
+    break-inside: avoid;
   }
-
-  /* Hide note indicators and hover buttons */
-  .absolute {
-    display: none !important;
+  #schedule-grid,
+  #schedule-grid * {
+    font-size: 9px !important;
   }
-
-  /* Remove scroll containers */
-  .overflow-auto {
-    overflow: visible !important;
-    max-height: none !important;
+  #schedule-grid .booking-card {
+    padding: 2px 4px !important;
   }
 }

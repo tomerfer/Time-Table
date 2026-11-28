@@ -1,670 +1,724 @@
 "use client"
 
-import { DialogFooter } from "@/components/ui/dialog"
-
-import type React from "react"
-import { MessageSquare, Plus } from "lucide-react" // Import MessageSquare and Plus icons
-
-import { useState, useEffect } from "react"
-import { useData } from "@/components/data-provider"
-import { Button } from "@/components/ui/button"
-import { BookingDialog } from "@/components/booking-dialog"
-import { format, startOfWeek, addDays } from "date-fns"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { addDays, differenceInCalendarWeeks, format, isSameDay } from "date-fns"
 import { he } from "date-fns/locale"
-import { ChevronRight, ChevronLeft, Copy, Download } from "lucide-react"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Textarea } from "@/components/ui/textarea"
-import { Label } from "@/components/ui/label"
-import { toast } from "@/components/ui/use-toast"
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
-import { GROUP_TYPES } from "@/lib/types"
+import { toast } from "sonner"
 import {
-  Document,
-  Packer,
-  Paragraph,
-  Table,
-  TableRow,
-  TableCell,
-  WidthType,
-  AlignmentType,
-  ShadingType,
-  BorderStyle,
-} from "docx"
-import saveAs from "file-saver"
+  AlertTriangle,
+  CalendarCheck,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FileDown,
+  Lock,
+  MapPin,
+  Users,
+  MoreVertical,
+  NotebookPen,
+  Plus,
+  Printer,
+  Settings,
+  X,
+} from "lucide-react"
+import Link from "next/link"
+import { useData } from "@/components/data-provider"
+import { BookingDialog } from "@/components/booking-dialog"
+import { BookingCard, type BookingIssue } from "@/components/booking-card"
+import { ConfirmDialog } from "@/components/confirm-dialog"
+import { DayNoteDialog } from "@/components/day-note-dialog"
+import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import type { Booking, LessonHour } from "@/lib/types"
+import type { TeacherColor } from "@/lib/schedule"
+import {
+  findClosure,
+  hallChangesLocked,
+  initialWeekStart,
+  israelNow,
+  schoolDays,
+  teacherColors,
+  DAY_NAMES,
+  toISODate,
+  weekStartOf,
+} from "@/lib/schedule"
+import { exportWeekToWord } from "@/lib/export-word"
+import { cn } from "@/lib/utils"
 
-function getInitialWeek(): Date {
-  const now = new Date()
-  const israelTime = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Jerusalem" }))
+type Slot = { date: string; hourId: string; booking?: Booking }
 
-  const dayOfWeek = israelTime.getDay() // 0 = Sunday, 4 = Thursday
-  const hour = israelTime.getHours()
+const FILTER_KEY = "timetable.filters"
 
-  // If it's after Thursday 16:00, show next week
-  if (dayOfWeek > 4 || (dayOfWeek === 4 && hour >= 16)) {
-    return addDays(israelTime, 7 - dayOfWeek)
-  }
+const GLASS =
+  "shrink-0 border-white/15 bg-white/10 text-white shadow-none backdrop-blur hover:border-white/25 hover:bg-white/20 hover:text-white"
+const FILTER = "h-11 w-[calc(50%-0.25rem)] justify-start gap-2 rounded-xl border-border/80 bg-card font-medium shadow-soft sm:w-56 [&>svg:last-child]:ms-auto"
 
-  return israelTime
+function rangeLabel(from: Date, to: Date) {
+  if (from.getMonth() === to.getMonth()) return `${format(from, "d")}–${format(to, "d בMMMM yyyy", { locale: he })}`
+  return `${format(from, "d בMMMM", { locale: he })} – ${format(to, "d בMMMM yyyy", { locale: he })}`
 }
 
-function getTeacherColor(teacherId: string): string {
-  let hash = 0
-  for (let i = 0; i < teacherId.length; i++) {
-    hash = teacherId.charCodeAt(i) + ((hash << 5) - hash)
-  }
-
-  const hue = Math.abs(hash) % 360
-  const saturation = 65 + (Math.abs(hash) % 20)
-  const lightness = 85 + (Math.abs(hash) % 10)
-
-  return `hsl(${hue}, ${saturation}%, ${lightness}%)`
-}
-
-function getTeacherBorderColor(teacherId: string): string {
-  let hash = 0
-  for (let i = 0; i < teacherId.length; i++) {
-    hash = teacherId.charCodeAt(i) + ((hash << 5) - hash)
-  }
-
-  const hue = Math.abs(hash) % 360
-  const saturation = 65 + (Math.abs(hash) % 20)
-  const lightness = 60 + (Math.abs(hash) % 15)
-
-  return `hsl(${hue}, ${saturation}%, ${lightness}%)`
-}
-
-const hslToRgb = (h: number, s: number, l: number): [number, number, number] => {
-  let r, g, b
-
-  if (s === 0) {
-    r = g = b = l
-  } else {
-    const hue2rgb = (p: number, q: number, t: number) => {
-      if (t < 0) t += 1
-      if (t > 1) t -= 1
-      if (t < 1 / 6) return p + (q - p) * 6 * t
-      if (t < 1 / 2) return q
-      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6
-      return p
-    }
-
-    const q = l < 0.5 ? l * (1 + s) : l + s - l * s
-    const p = 2 * l - q
-    r = hue2rgb(p, q, h / 360 + 1 / 3)
-    g = hue2rgb(p, q, h / 360)
-    b = hue2rgb(p, q, h / 360 - 1 / 3)
-  }
-
-  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)]
-}
-
-const rgbToHex = (r: number, g: number, b: number): string => {
-  return ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()
+function weekLabel(weekStart: Date) {
+  const diff = differenceInCalendarWeeks(weekStart, weekStartOf(israelNow()))
+  if (diff === 0) return "השבוע"
+  if (diff === 1) return "שבוע הבא"
+  if (diff === -1) return "שבוע שעבר"
+  return diff > 0 ? `בעוד ${diff} שבועות` : `לפני ${-diff} שבועות`
 }
 
 export default function SchedulePage() {
-  const { hours, bookings, teachers, halls, grades, copyLastWeek, getDayNote, updateDayNote } = useData()
-  const [currentDate, setCurrentDate] = useState<Date | null>(null)
-  const [selectedTeacherId, setSelectedTeacherId] = useState<string>("all")
-  const [selectedHallId, setSelectedHallId] = useState<string>("all")
-  const [selectedSlot, setSelectedSlot] = useState<{
-    date: string
-    hourId: string
-    hourLabel: string
-    booking?: any
-  } | null>(null)
-  const [editingNoteDate, setEditingNoteDate] = useState<string | null>(null)
-  const [noteText, setNoteText] = useState("")
-  const [savingNote, setSavingNote] = useState(false)
+  const { hours, bookings, teachers, halls, grades, hallClosures, copyLastWeek, getDayNote } = useData()
 
+  const [weekStart, setWeekStart] = useState<Date>(() => initialWeekStart())
+  const [teacherFilter, setTeacherFilter] = useState("all")
+  const [hallFilter, setHallFilter] = useState("all")
+  const [onlyIssues, setOnlyIssues] = useState(false)
+  const [slot, setSlot] = useState<Slot | null>(null)
+  const [noteDate, setNoteDate] = useState<string | null>(null)
+  const [confirmCopy, setConfirmCopy] = useState(false)
+  const [mobileDay, setMobileDay] = useState(0)
+  const [today, setToday] = useState<Date | null>(null)
+  const touch = useRef<{ x: number; y: number } | null>(null)
+
+  // Phone: swipe between days (right-to-left layout, so a swipe to the right goes forward).
+  const goDay = (delta: number) => {
+    const next = mobileDay + delta
+    if (next >= 0 && next <= 4) return setMobileDay(next)
+    setWeekStart(addDays(weekStart, delta > 0 ? 7 : -7))
+    pendingDay.current = delta > 0 ? 0 : 4
+  }
+  const pendingDay = useRef<number | null>(null)
+
+  // Remember the filters on this device (a teacher usually looks at her own bookings).
   useEffect(() => {
-    setCurrentDate(getInitialWeek())
+    setToday(israelNow())
+    try {
+      const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || "{}")
+      if (saved.teacher && teachers.some((t) => t.id === saved.teacher)) setTeacherFilter(saved.teacher)
+      if (saved.hall && halls.some((h) => h.id === saved.hall)) setHallFilter(saved.hall)
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  if (!currentDate) {
-    return null
-  }
-
-  const weekStart = startOfWeek(currentDate, { weekStartsOn: 0 }) // 0 = Sunday
-  const weekDays = Array.from({ length: 5 }).map((_, i) => addDays(weekStart, i))
-
-  const handlePrevWeek = () => setCurrentDate(addDays(currentDate, -7))
-  const handleNextWeek = () => setCurrentDate(addDays(currentDate, 7))
-  const handleToday = () => setCurrentDate(getInitialWeek())
-
-  const openNoteEditor = (date: string) => {
-    setNoteText(getDayNote(date))
-    setEditingNoteDate(date)
-  }
-
-  const getBookings = (date: Date, hourId: string) => {
-    const dateStr = format(date, "yyyy-MM-dd")
-    let filtered = bookings.filter((b) => b.date === dateStr && b.hourId === hourId)
-
-    if (selectedTeacherId !== "all") {
-      filtered = filtered.filter((b) => b.teacherId === selectedTeacherId)
-    }
-
-    if (selectedHallId !== "all") {
-      filtered = filtered.filter((b) => b.hallId === selectedHallId)
-    }
-
-    return filtered
-  }
-
-  const getTeacherName = (id: string) => teachers.find((t) => t.id === id)?.name || "???"
-  const getHallName = (id: string) => {
-    if (!id) return "לא נבחר"
-    return halls.find((h) => h.id === id)?.name || "???"
-  }
-  const getGradeName = (id: string) => grades.find((g) => g.id === id)?.name || "???"
-  const getGroupLabel = (type: string) => {
-    const groupType = GROUP_TYPES.find((g) => g.value === type)
-    return groupType?.label || type
-  }
-
-  const handleExportToWord = async () => {
+  useEffect(() => {
     try {
-      const borders = {
-        top: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
-        bottom: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
-        left: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
-        right: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
-      }
+      localStorage.setItem(FILTER_KEY, JSON.stringify({ teacher: teacherFilter, hall: hallFilter }))
+    } catch {}
+  }, [teacherFilter, hallFilter])
 
-      // Create array of all bookings with their time and day info
-      const allBookings: Array<{
-        hour: (typeof hours)[0]
-        day: Date
-        dayStr: string
-        booking: any
-      }> = []
+  const days = useMemo(() => schoolDays(weekStart), [weekStart])
 
-      hours.forEach((hour) => {
-        weekDays.forEach((day) => {
-          const dateStr = format(day, "yyyy-MM-dd")
-          const dayBookings = getBookings(day, hour.id)
-          dayBookings.forEach((booking) => {
-            allBookings.push({ hour, day, dayStr: dateStr, booking })
-          })
-        })
-      })
+  // On the phone, open on today when it is in the shown week.
+  useEffect(() => {
+    if (!today) return
+    if (pendingDay.current !== null) {
+      setMobileDay(pendingDay.current)
+      pendingDay.current = null
+      return
+    }
+    const i = days.findIndex((d) => isSameDay(d, today))
+    setMobileDay(i >= 0 ? i : 0)
+  }, [days, today])
 
-      const rows: TableRow[] = [
-        // Header row
-        new TableRow({
-          children: [
-            new TableCell({
-              children: [new Paragraph({ text: "יום", alignment: AlignmentType.CENTER })],
-              shading: { fill: "4B5563", type: ShadingType.CLEAR },
-              borders,
-            }),
-            new TableCell({
-              children: [new Paragraph({ text: "שעה", alignment: AlignmentType.CENTER })],
-              shading: { fill: "4B5563", type: ShadingType.CLEAR },
-              borders,
-            }),
-            new TableCell({
-              children: [new Paragraph({ text: "מורה", alignment: AlignmentType.CENTER })],
-              shading: { fill: "4B5563", type: ShadingType.CLEAR },
-              borders,
-            }),
-            new TableCell({
-              children: [new Paragraph({ text: "כיתה/קבוצה", alignment: AlignmentType.CENTER })],
-              shading: { fill: "4B5563", type: ShadingType.CLEAR },
-              borders,
-            }),
-            new TableCell({
-              children: [new Paragraph({ text: "מתקן", alignment: AlignmentType.CENTER })],
-              shading: { fill: "4B5563", type: ShadingType.CLEAR },
-              borders,
-            }),
-            new TableCell({
-              children: [new Paragraph({ text: "תוכן שיעור", alignment: AlignmentType.CENTER })],
-              shading: { fill: "4B5563", type: ShadingType.CLEAR },
-              borders,
-            }),
-          ],
-        }),
-      ]
+  const names = useMemo(() => {
+    const t = new Map(teachers.map((x) => [x.id, x.name]))
+    const g = new Map(grades.map((x) => [x.id, x.name]))
+    const h = new Map(halls.map((x) => [x.id, x.name]))
+    return {
+      teacher: (id: string) => t.get(id) ?? "מורה שנמחק",
+      grade: (id: string) => g.get(id) ?? "כיתה שנמחקה",
+      hall: (id: string) => (id ? (h.get(id) ?? "מתקן שנמחק") : ""),
+    }
+  }, [teachers, grades, halls])
 
-      // Add a row for each booking
-      allBookings.forEach(({ hour, day, dayStr, booking }) => {
-        // Get teacher color and convert to hex
-        const teacherColor = getTeacherColor(booking.teacherId)
-        let cellColor = "FFFFFF"
+  const colorOf = useMemo(() => teacherColors(teachers), [teachers])
 
-        // Parse the HSL color from Tailwind
-        const hslMatch = teacherColor.match(/(\d+)\s+(\d+)%\s+(\d+)%/)
-        if (hslMatch) {
-          const h = Number.parseInt(hslMatch[1])
-          const s = Number.parseInt(hslMatch[2]) / 100
-          const l = Number.parseInt(hslMatch[3]) / 100
-          const rgb = hslToRgb(h, s, l)
-          cellColor = rgbToHex(rgb[0], rgb[1], rgb[2])
-        }
+  const hourById = useMemo(() => new Map(hours.map((h) => [h.id, h])), [hours])
 
-        rows.push(
-          new TableRow({
-            children: [
-              new TableCell({
-                children: [
-                  new Paragraph({
-                    text: format(day, "EEEE d/M", { locale: he }),
-                    alignment: AlignmentType.CENTER,
-                  }),
-                ],
-                borders,
-              }),
-              new TableCell({
-                children: [
-                  new Paragraph({
-                    text: `${hour.start}-${hour.end}`,
-                    alignment: AlignmentType.CENTER,
-                  }),
-                ],
-                borders,
-              }),
-              new TableCell({
-                children: [
-                  new Paragraph({
-                    text: getTeacherName(booking.teacherId),
-                    alignment: AlignmentType.CENTER,
-                  }),
-                ],
-                shading: { fill: cellColor, type: ShadingType.CLEAR },
-                borders,
-              }),
-              new TableCell({
-                children: [
-                  new Paragraph({
-                    text: `${getGradeName(booking.gradeId)}${booking.groupType ? ` - ${getGroupLabel(booking.groupType)}` : ""}`,
-                    alignment: AlignmentType.CENTER,
-                  }),
-                ],
-                shading: { fill: cellColor, type: ShadingType.CLEAR },
-                borders,
-              }),
-              new TableCell({
-                children: [
-                  new Paragraph({
-                    text: getHallName(booking.hallId),
-                    alignment: AlignmentType.CENTER,
-                  }),
-                ],
-                shading: { fill: cellColor, type: ShadingType.CLEAR },
-                borders,
-              }),
-              new TableCell({
-                children: [
-                  new Paragraph({
-                    text: booking.lessonContent || "",
-                    alignment: AlignmentType.CENTER,
-                  }),
-                ],
-                shading: { fill: cellColor, type: ShadingType.CLEAR },
-                borders,
-              }),
-            ],
-          }),
-        )
-      })
+  const weekDates = useMemo(() => new Set(days.map(toISODate)), [days])
+  const weekBookings = useMemo(() => bookings.filter((b) => weekDates.has(b.date)), [bookings, weekDates])
 
-      const doc = new Document({
-        sections: [
-          {
-            properties: {
-              page: {
-                margin: {
-                  top: 720,
-                  right: 720,
-                  bottom: 720,
-                  left: 720,
-                },
-              },
-            },
-            children: [
-              new Paragraph({
-                text: `מערכת שיבוצים - ${format(weekStart, "d MMMM", { locale: he })} עד ${format(addDays(weekStart, 4), "d MMMM yyyy", { locale: he })}`,
-                alignment: AlignmentType.CENTER,
-                spacing: { after: 300 },
-              }),
-              new Table({
-                width: { size: 100, type: WidthType.PERCENTAGE },
-                rows,
-              }),
-            ],
-          },
-        ],
-      })
+  const issueOf = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const b of weekBookings) {
+      if (!b.hallId) continue
+      const key = `${b.date}|${b.hourId}|${b.hallId}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    return (b: Booking): BookingIssue => {
+      if (!b.hallId) return "noHall"
+      const hour = hourById.get(b.hourId)
+      if (hour && findClosure(hallClosures, b.hallId, b.date, hour)) return "closed"
+      if ((counts.get(`${b.date}|${b.hourId}|${b.hallId}`) ?? 0) > 1) return "doubleBooked"
+      return null
+    }
+  }, [weekBookings, hallClosures, hourById])
 
-      const blob = await Packer.toBlob(doc)
-      saveAs(blob, `מערכת-שיבוצים-${format(weekStart, "yyyy-MM-dd")}.docx`)
-      toast({ title: "הקובץ הורד בהצלחה" })
-    } catch (error) {
-      console.error("Error exporting to Word:", error)
-      toast({
-        title: "שגיאה בייצוא",
-        description: "לא הצלחנו לייצא את הקובץ",
-        variant: "destructive",
-      })
+  const visible = useMemo(
+    () =>
+      weekBookings.filter(
+        (b) =>
+          (teacherFilter === "all" || b.teacherId === teacherFilter) &&
+          (hallFilter === "all" || b.hallId === hallFilter) &&
+          (!onlyIssues || issueOf(b) !== null),
+      ),
+    [weekBookings, teacherFilter, hallFilter, onlyIssues, issueOf],
+  )
+
+  const cellBookings = (date: string, hourId: string) => visible.filter((b) => b.date === date && b.hourId === hourId)
+
+  const stats = useMemo(() => {
+    const mine = teacherFilter === "all" ? weekBookings : weekBookings.filter((b) => b.teacherId === teacherFilter)
+    return {
+      total: mine.length,
+      issues: mine.filter((b) => issueOf(b) !== null).length,
+      teachers: new Set(weekBookings.map((b) => b.teacherId)).size,
+    }
+  }, [weekBookings, teacherFilter, issueOf])
+
+  const filtered = teacherFilter !== "all" || hallFilter !== "all" || onlyIssues
+  const isCurrentWeek = today ? isSameDay(weekStart, weekStartOf(today)) : false
+  const locked = today ? hallChangesLocked() : false
+  const setupMissing = hours.length === 0 || teachers.length === 0 || halls.length === 0 || grades.length === 0
+
+  const exportWord = async () => {
+    try {
+      const count = await exportWeekToWord(days, hours, visible, names, colorOf)
+      toast.success(count ? `הקובץ ירד (${count} שיבוצים)` : "הקובץ ירד, אבל אין בו שיבוצים")
+    } catch (e) {
+      console.error(e)
+      toast.error("הייצוא ל-Word נכשל")
     }
   }
 
-  const openNoteDialog = (date: string) => {
-    setEditingNoteDate(date)
-    setNoteText(getDayNote(date))
-  }
-
-  const saveNote = async () => {
-    if (editingNoteDate) {
-      setSavingNote(true)
-      try {
-        await updateDayNote(editingNoteDate, noteText)
-        setEditingNoteDate(null)
-        setNoteText("")
-      } catch (error) {
-        console.error("Failed to save note", error)
-        alert("שגיאה בשמירת ההערה")
-      } finally {
-        setSavingNote(false)
-      }
-    }
-  }
-
-  const handleCellClick = (date: Date, hourId: string) => {
-    const dateStr = format(date, "yyyy-MM-dd")
-    setSelectedSlot({
-      date: dateStr,
-      hourId: hourId,
-      hourLabel: `${hours.find((h) => h.id === hourId)?.label} (${format(date, "EEEE", { locale: he })})`,
-      booking: undefined, // New booking when clicking empty space
-    })
-  }
-
-  const handleBookingClick = (e: React.MouseEvent, date: Date, hourId: string, booking: any) => {
-    e.stopPropagation() // Prevent cell click from also firing
-    const dateStr = format(date, "yyyy-MM-dd")
-    setSelectedSlot({
-      date: dateStr,
-      hourId: hourId,
-      hourLabel: `${hours.find((h) => h.id === hourId)?.label} (${format(date, "EEEE", { locale: he })})`,
-      booking: booking, // Pass existing booking for editing
-    })
-  }
+  const openNew = (date: string, hourId: string) => setSlot({ date, hourId })
+  const openEdit = (b: Booking) => setSlot({ date: b.date, hourId: b.hourId, booking: b })
 
   return (
-    <div className="space-y-6">
-      {/* Header Controls */}
-      <div className="flex flex-col lg:flex-row items-center justify-between gap-4 bg-white p-4 rounded-lg shadow-sm border no-print">
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" onClick={handlePrevWeek}>
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-          <div className="text-lg font-semibold min-w-[200px] text-center">
-            {format(weekStart, "d MMMM", { locale: he })} -{" "}
-            {format(addDays(weekStart, 4), "d MMMM yyyy", { locale: he })}
-          </div>
-          <Button variant="outline" size="icon" onClick={handleNextWeek}>
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <Button variant="ghost" size="sm" onClick={handleToday} className="mr-2">
-            היום
-          </Button>
-        </div>
-
-        <div className="flex flex-col sm:flex-row items-center gap-4 w-full lg:w-auto">
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <Label className="text-sm font-medium whitespace-nowrap">סינון לפי מורה:</Label>
-            <Select value={selectedTeacherId} onValueChange={setSelectedTeacherId}>
-              <SelectTrigger className="w-[200px]">
-                <SelectValue placeholder="כל המורים" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">כל המורים</SelectItem>
-                {teachers.map((teacher) => (
-                  <SelectItem key={teacher.id} value={teacher.id}>
-                    {teacher.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <Label className="text-sm font-medium whitespace-nowrap">סינון לפי מתקן:</Label>
-            <Select value={selectedHallId} onValueChange={setSelectedHallId}>
-              <SelectTrigger className="w-[200px]">
-                <SelectValue placeholder="כל המתקנים" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">כל המתקנים</SelectItem>
-                {halls.map((hall) => (
-                  <SelectItem key={hall.id} value={hall.id}>
-                    {hall.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-            <Button
-              variant="secondary"
-              onClick={async () => {
-                const adminCode = prompt("הכנס את הקוד:")
-                if (!adminCode) return
-
-                const now = new Date()
-                const israelTime = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Jerusalem" }))
-                const day = israelTime.getDate()
-                const month = israelTime.getMonth() + 1
-                const year = israelTime.getFullYear()
-                const expectedCode = (day * month + year).toString()
-
-                if (adminCode !== expectedCode) {
-                  alert("קוד שגוי")
-                  return
-                }
-
-                if (confirm("האם אתה בטוח שברצונך להעתיק את השיבוצים משבוע שעבר? (ללא שמות אולמות)")) {
-                  copyLastWeek(weekStart)
-                }
-              }}
-              className="flex items-center gap-2 w-full sm:w-auto"
-            >
-              <Copy className="h-4 w-4" />
-              <span className="hidden sm:inline">העתק משבוע שעבר</span>
-              <span className="sm:hidden">העתק</span>
-            </Button>
-
-            <Button variant="default" onClick={handleExportToWord} className="flex items-center gap-2 w-full sm:w-auto">
-              <Download className="h-4 w-4" />
-              <span className="hidden sm:inline">ייצוא ל-Word</span>
-              <span className="sm:hidden">ייצוא</span>
-            </Button>
-          </div>
-        </div>
+    <div className="space-y-4">
+      {/* Print header */}
+      <div className="hidden items-center justify-between border-b pb-2 print:flex">
+        <h1 className="text-lg font-bold">
+          שיבוץ מתקנים · צוות חנ&quot;ג · {rangeLabel(days[0], days[4])}
+        </h1>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo-or.png" alt="תיכון אור" className="h-14 w-auto" />
       </div>
 
-      <div id="schedule-print-container" className="bg-white rounded-lg shadow border overflow-hidden">
-        <div className="overflow-auto border rounded-lg bg-card relative" style={{ maxHeight: "calc(100vh - 240px)" }}>
-          <div id="schedule-table" className="min-w-max">
-            <div className="sticky top-0 z-20 bg-card">
-              <div className="flex border-b bg-muted/50">
-                <div className="w-28 flex-shrink-0 p-2 font-semibold text-right border-l sticky right-0 bg-muted/50 z-30">
-                  שעה
-                </div>
-
-                {weekDays.map((day) => {
-                  const dateStr = format(day, "yyyy-MM-dd")
-                  const note = getDayNote(dateStr)
-                  return (
-                    <div
-                      key={dateStr}
-                      className="flex-1 min-w-[160px] p-1 font-semibold text-center border-l bg-muted/50"
-                    >
-                      <div className="flex items-center justify-center gap-1">
-                        <span className="text-sm font-medium">{format(day, "EEEE", { locale: he })}</span>
-                        <button
-                          onClick={() => openNoteDialog(dateStr)}
-                          className="text-muted-foreground hover:text-primary transition-colors"
-                          title={note ? "ערוך הערה" : "הוסף הערה"}
-                        >
-                          {note ? (
-                            <MessageSquare className="h-3.5 w-3.5 text-yellow-500" />
-                          ) : (
-                            <Plus className="h-3 w-3" />
-                          )}
-                        </button>
-                      </div>
-                      <div className="text-[10px] text-muted-foreground">{format(day, "d/M", { locale: he })}</div>
-                      {note && (
-                        <div className="text-[9px] text-yellow-600 bg-yellow-50 rounded px-1 mt-0.5 truncate max-w-full" title={note}>
-                          {note}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+      {/* ---------- Week hero ---------- */}
+      <section className="no-print relative overflow-hidden rounded-[28px] bg-ink-hero p-4 text-white shadow-lift sm:p-6">
+        <CourtLines />
+        <div className="relative flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none sm:gap-3">
+            <Button variant="outline" size="icon" className={GLASS} onClick={() => setWeekStart(addDays(weekStart, -7))} aria-label="השבוע הקודם">
+              <ChevronLeft className="rotate-180" />
+            </Button>
+            <div className="min-w-0 flex-1 text-center sm:min-w-[260px] sm:flex-none">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white/85 ring-1 ring-white/15">
+                <span className={cn("size-1.5 rounded-full", isCurrentWeek ? "bg-emerald-400" : "bg-white/50")} />
+                {today ? weekLabel(weekStart) : " "}
+              </span>
+              <div className="mt-1 truncate text-xl font-extrabold tracking-tight sm:text-[28px] sm:leading-9">
+                <span className="sm:hidden" dir="ltr">
+                  {format(days[4], "d/M")} – {format(days[0], "d/M")}
+                </span>
+                <span className="hidden sm:inline">{rangeLabel(days[0], days[4])}</span>
               </div>
             </div>
+            <Button variant="outline" size="icon" className={GLASS} onClick={() => setWeekStart(addDays(weekStart, 7))} aria-label="השבוע הבא">
+              <ChevronRight className="rotate-180" />
+            </Button>
+            {!isCurrentWeek && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="hidden text-white/80 hover:bg-white/10 hover:text-white sm:inline-flex"
+                onClick={() => setWeekStart(weekStartOf(israelNow()))}
+              >
+                <CalendarCheck />
+                לשבוע הנוכחי
+              </Button>
+            )}
+          </div>
 
-            {hours.map((hour) => (
-              <div key={hour.id} className="flex border-b hover:bg-muted/30 transition-colors">
-                <div className="w-28 flex-shrink-0 p-1 font-medium text-right border-l sticky right-0 bg-background z-10">
-                  <div className="text-sm font-bold">
-                    {hour.start} - {hour.end}
-                  </div>
-                  <div className="text-[10px] text-muted-foreground">שעה {hour.label}</div>
-                </div>
-
-                {weekDays.map((day) => {
-                  const dateStr = format(day, "yyyy-MM-dd")
-                  const dayBookings = getBookings(day, hour.id)
-                  const dayNote = getDayNote(dateStr)
-
-                  return (
-                    <div
-                      key={`${dateStr}-${hour.id}`}
-                      className="flex-1 min-w-[160px] p-1 border-l hover:bg-muted/50 transition-colors relative group"
-                    >
-                      <div className="space-y-1">
-                        {dayBookings.length === 0 ? (
-                          <div className="text-xs text-muted-foreground text-center py-2">-</div>
-                        ) : (
-                          dayBookings.map((booking) => (
-                            <div
-                              key={booking.id}
-                              onClick={(e) => handleBookingClick(e, day, hour.id, booking)}
-                              className="text-[10px] p-1.5 rounded border-r-4 break-words cursor-pointer hover:opacity-80 transition-opacity"
-                              style={{
-                                backgroundColor: getTeacherColor(booking.teacherId),
-                                borderRightColor: getTeacherBorderColor(booking.teacherId),
-                              }}
-                            >
-                              <div className="font-semibold text-xs">{getTeacherName(booking.teacherId)}</div>
-                              <div className="text-[10px]">
-                                {getGradeName(booking.gradeId)}{" "}
-                                {booking.groupType ? `- ${getGroupLabel(booking.groupType)}` : ""}
-                              </div>
-                              <div className="text-[10px] text-muted-foreground">{getHallName(booking.hallId)}</div>
-                              {booking.lessonContent && (
-                                <div className="text-[10px] mt-0.5 italic text-foreground/70 line-clamp-2">
-                                  {booking.lessonContent}
-                                </div>
-                              )}
-                            </div>
-                          ))
-                        )}
-                      </div>
-
-                      {dayNote && (
-                        <div className="absolute top-0 right-0 w-2 h-2 bg-amber-400 rounded-full" title={dayNote}></div>
-                      )}
-
-                      <button
-                        className="absolute bottom-1 left-1 w-6 h-6 flex items-center justify-center rounded-full bg-primary text-primary-foreground opacity-0 group-hover:opacity-100 transition-opacity hover:bg-primary/80 shadow-sm"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          handleCellClick(day, hour.id)
-                        }}
-                        title="הוסף שיבוץ"
-                      >
-                        <span className="text-lg font-bold leading-none">+</span>
-                      </button>
-
-                      <button
-                        className="absolute top-1 left-1 opacity-0 group-hover:opacity-100 transition-opacity text-[10px] px-1.5 py-0.5 bg-amber-100 hover:bg-amber-200 rounded"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openNoteDialog(dateStr)
-                        }}
-                        title={dayNote || "הוסף הערה"}
-                      >
-                        📝
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            ))}
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={exportWord} className={cn(GLASS, "hidden sm:inline-flex")}>
+              <FileDown />
+              ייצוא ל-Word
+            </Button>
+            <DropdownMenu dir="rtl">
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className={GLASS} aria-label="פעולות נוספות">
+                  <MoreVertical />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60 rounded-2xl p-1.5">
+                {!isCurrentWeek && (
+                  <DropdownMenuItem onSelect={() => setWeekStart(weekStartOf(israelNow()))} className="rounded-xl py-2.5 sm:hidden">
+                    <CalendarCheck />
+                    לשבוע הנוכחי
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={exportWord} className="rounded-xl py-2.5 sm:hidden">
+                  <FileDown />
+                  ייצוא ל-Word
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => window.print()} className="rounded-xl py-2.5">
+                  <Printer />
+                  הדפסה
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setConfirmCopy(true)} className="rounded-xl py-2.5">
+                  <Copy />
+                  העתקה מהשבוע הקודם
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
-      </div>
 
-      {selectedSlot && (
+        {/* Quick stats */}
+        <div className="relative mt-4 grid grid-cols-3 gap-2 sm:mt-6 sm:flex sm:items-end sm:gap-3">
+          <StatTile value={stats.total} label={teacherFilter !== "all" ? "השיבוצים שלך" : "שיבוצים השבוע"} />
+          <StatTile value={stats.teachers} label="מורים משובצים" />
+          <StatTile
+            value={stats.issues}
+            label="דורשים טיפול"
+            tone={stats.issues ? "warning" : "ok"}
+            pressed={onlyIssues}
+            onClick={stats.issues ? () => setOnlyIssues((v) => !v) : undefined}
+          />
+          {locked && (
+            <p className="col-span-3 flex items-center gap-2 text-xs text-white/65 sm:ms-auto sm:pb-1 sm:text-sm">
+              <Lock className="size-3.5 shrink-0" />
+              <span className="sm:hidden">שינוי מתקן נעול עד מוצ״ש (קוד מנהל)</span>
+              <span className="hidden sm:inline">שינוי מתקן נעול עד מוצאי שבת · נדרש קוד מנהל</span>
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* ---------- Filters ---------- */}
+      <section className="no-print flex flex-wrap items-center gap-2">
+        <Select value={teacherFilter} onValueChange={setTeacherFilter} dir="rtl">
+          <SelectTrigger
+            className={cn(FILTER, teacherFilter !== "all" && "border-primary/50 bg-accent text-accent-foreground")}
+            aria-label="סינון לפי מורה"
+          >
+            <Users className="size-4 text-muted-foreground" />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="rounded-2xl">
+            <SelectItem value="all">כל המורים</SelectItem>
+            {teachers.map((t) => (
+              <SelectItem key={t.id} value={t.id}>
+                {t.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select value={hallFilter} onValueChange={setHallFilter} dir="rtl">
+          <SelectTrigger
+            className={cn(FILTER, hallFilter !== "all" && "border-primary/50 bg-accent text-accent-foreground")}
+            aria-label="סינון לפי מתקן"
+          >
+            <MapPin className="size-4 text-muted-foreground" />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="rounded-2xl">
+            <SelectItem value="all">כל המתקנים</SelectItem>
+            {halls.map((h) => (
+              <SelectItem key={h.id} value={h.id}>
+                {h.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        {filtered && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            onClick={() => {
+              setTeacherFilter("all")
+              setHallFilter("all")
+              setOnlyIssues(false)
+            }}
+          >
+            <X />
+            ניקוי סינון
+          </Button>
+        )}
+      </section>
+
+      {setupMissing ? (
+        <EmptySetup />
+      ) : (
+        <>
+          {/* ---------- Phone: one day at a time ---------- */}
+          <section
+            className="space-y-3 md:hidden"
+            onTouchStart={(e) => (touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
+            onTouchEnd={(e) => {
+              const start = touch.current
+              touch.current = null
+              if (!start) return
+              const dx = e.changedTouches[0].clientX - start.x
+              const dy = e.changedTouches[0].clientY - start.y
+              if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) goDay(dx > 0 ? 1 : -1)
+            }}
+          >
+            <div className="no-print grid grid-cols-5 gap-1.5 rounded-[22px] border border-border/70 bg-card/80 p-1.5 shadow-soft backdrop-blur" role="tablist" aria-label="בחירת יום">
+              {days.map((d, i) => {
+                const date = toISODate(d)
+                const count = visible.filter((b) => b.date === date).length
+                const isToday = today ? isSameDay(d, today) : false
+                return (
+                  <button
+                    key={date}
+                    role="tab"
+                    aria-selected={mobileDay === i}
+                    onClick={() => setMobileDay(i)}
+                    className={cn(
+                      "relative flex flex-col items-center rounded-2xl py-2.5 transition duration-200",
+                      mobileDay === i ? "bg-brand text-white shadow-[0_8px_18px_-8px_var(--brand-glow)]" : "text-foreground active:bg-muted",
+                    )}
+                  >
+                    <span className="text-[11px] font-semibold opacity-80">{DAY_NAMES[d.getDay()]}</span>
+                    <span className="text-xl font-extrabold leading-tight tabular-nums">{format(d, "d")}</span>
+                    <span className={cn("text-[10px]", mobileDay === i ? "opacity-90" : "text-muted-foreground")}>
+                      {count ? `${count} שיבוצים` : "פנוי"}
+                    </span>
+                    {isToday && mobileDay !== i && <span className="absolute top-1.5 size-1.5 rounded-full bg-primary" />}
+                  </button>
+                )
+              })}
+            </div>
+
+            <DayNoteBar date={toISODate(days[mobileDay])} note={getDayNote(toISODate(days[mobileDay]))} onEdit={setNoteDate} />
+
+            <div className="overflow-hidden rounded-[22px] border border-border/70 bg-card shadow-soft">
+              {hours.map((hour) => (
+                <MobileHourRow
+                  key={hour.id}
+                  hour={hour}
+                  date={toISODate(days[mobileDay])}
+                  items={cellBookings(toISODate(days[mobileDay]), hour.id)}
+                  names={names}
+                  issueOf={issueOf}
+                  colorOf={colorOf}
+                  onAdd={openNew}
+                  onEdit={openEdit}
+                />
+              ))}
+            </div>
+          </section>
+
+          {/* ---------- Desktop / tablet: the whole week ---------- */}
+          <section
+            id="schedule-grid"
+            className="hidden max-h-[calc(100dvh-13rem)] overflow-auto rounded-[24px] border border-border/70 bg-card shadow-soft md:block print:block"
+          >
+            <div className="grid min-w-[700px] grid-cols-[64px_repeat(5,minmax(0,1fr))] lg:grid-cols-[92px_repeat(5,minmax(0,1fr))]">
+              {/* Header row */}
+              <div className="sticky top-0 right-0 z-30 flex items-end border-b border-e border-border/60 bg-card/95 p-2 text-xs font-semibold tracking-wide text-muted-foreground backdrop-blur lg:p-3">
+                שעה
+              </div>
+              {days.map((d) => {
+                const date = toISODate(d)
+                const isToday = today ? isSameDay(d, today) : false
+                const note = getDayNote(date)
+                return (
+                  <div
+                    key={date}
+                    className={cn(
+                      "sticky top-0 z-20 border-b border-e border-border/60 bg-card/95 p-2 backdrop-blur last:border-e-0 lg:p-3",
+                      isToday && "bg-accent/95",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex min-w-0 flex-col xl:flex-row xl:items-baseline xl:gap-1.5">
+                        <span className={cn("font-bold", isToday && "text-brand")}>
+                          <span className="hidden xl:inline">יום </span>
+                          {DAY_NAMES[d.getDay()]}
+                        </span>
+                        <span className="text-sm font-medium tabular-nums text-muted-foreground">{format(d, "d/M")}</span>
+                        {isToday && <span className="w-fit rounded-full bg-brand px-2 py-px text-[10px] font-bold text-white shadow-[0_4px_10px_-4px_var(--brand-glow)]">היום</span>}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="no-print size-7 text-muted-foreground"
+                        onClick={() => setNoteDate(date)}
+                        aria-label={note ? "עריכת הערת היום" : "הוספת הערה ליום"}
+                        title={note ? "עריכת הערה" : "הוספת הערה"}
+                      >
+                        <NotebookPen className="size-4" />
+                      </Button>
+                    </div>
+                    {note && (
+                      <button
+                        type="button"
+                        onClick={() => setNoteDate(date)}
+                        className="mt-1.5 line-clamp-2 w-full rounded-lg bg-warning-soft px-2 py-1 text-start text-xs font-semibold text-warning-foreground ring-1 ring-warning/40"
+                        title={note}
+                      >
+                        {note}
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+
+              {/* Hour rows */}
+              {hours.map((hour) => (
+                <div key={hour.id} className="grid-row contents">
+                  <div className="sticky right-0 z-10 border-b border-e border-border/60 bg-card p-2 lg:p-3">
+                    <div className="text-[11px] font-semibold text-muted-foreground">שיעור {hour.label}</div>
+                    <div className="text-base font-extrabold tabular-nums leading-tight">{hour.start}</div>
+                    <div className="text-xs tabular-nums text-muted-foreground">{hour.end}</div>
+                  </div>
+                  {days.map((d) => {
+                    const date = toISODate(d)
+                    const items = cellBookings(date, hour.id)
+                    const isToday = today ? isSameDay(d, today) : false
+                    return (
+                      <div
+                        key={date}
+                        className={cn("group/cell relative min-h-[88px] min-w-0 border-b border-e border-border/60 p-1 last:border-e-0 lg:p-2", isToday && "bg-accent/40")}
+                      >
+                        <div className="space-y-1.5">
+                          {items.map((b) => (
+                            <BookingCard
+                              key={b.id}
+                              booking={b}
+                              teacherName={names.teacher(b.teacherId)}
+                              gradeName={names.grade(b.gradeId)}
+                              hallName={names.hall(b.hallId)}
+                              issue={issueOf(b)}
+                              color={colorOf(b.teacherId)}
+                              onClick={() => openEdit(b)}
+                            />
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openNew(date, hour.id)}
+                          aria-label={`שיבוץ חדש, ${format(d, "EEEE", { locale: he })} שיעור ${hour.label}`}
+                          className={cn(
+                            "no-print flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-transparent text-sm font-semibold text-muted-foreground opacity-0 transition hover:border-primary/40 hover:bg-accent hover:text-primary focus-visible:opacity-100 group-hover/cell:opacity-100 [@media(hover:none)]:opacity-60",
+                            items.length ? "mt-1.5 h-8" : "h-[70px]",
+                          )}
+                        >
+                          <Plus className="size-4" />
+                          שיבוץ
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {visible.length === 0 && filtered && (
+            <p className="no-print rounded-xl border border-dashed bg-card p-6 text-center text-muted-foreground">
+              אין שיבוצים שמתאימים לסינון בשבוע הזה.
+            </p>
+          )}
+        </>
+      )}
+
+      {slot && (
         <BookingDialog
-          isOpen={!!selectedSlot}
-          onClose={() => setSelectedSlot(null)}
-          date={selectedSlot.date}
-          hourId={selectedSlot.hourId}
-          hourLabel={selectedSlot.hourLabel}
-          existingBooking={selectedSlot.booking}
+          open={!!slot}
+          onClose={() => setSlot(null)}
+          date={slot.date}
+          hourId={slot.hourId}
+          existingBooking={slot.booking}
+          defaultTeacherId={teacherFilter !== "all" ? teacherFilter : undefined}
         />
       )}
 
-      <Dialog open={!!editingNoteDate} onOpenChange={() => setEditingNoteDate(null)}>
-        <DialogContent className="sm:max-w-[425px]" dir="rtl">
-          <DialogHeader>
-            <DialogTitle>
-              הערה ליום {editingNoteDate && format(new Date(editingNoteDate), "EEEE d/M", { locale: he })}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="py-4">
-            <Textarea
-              placeholder="הכנס הערה ליום זה..."
-              value={noteText}
-              onChange={(e) => setNoteText(e.target.value)}
-              rows={4}
-              className="resize-none"
-              disabled={savingNote}
-            />
-          </div>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button
-              variant="outline"
-              onClick={() => setEditingNoteDate(null)}
-              disabled={savingNote}
-            >
-              ביטול
-            </Button>
-            <Button
-              onClick={async () => {
-                if (editingNoteDate) {
-                  setSavingNote(true)
-                  await updateDayNote(editingNoteDate, noteText)
-                  setSavingNote(false)
-                  setEditingNoteDate(null)
-                }
-              }}
-              disabled={savingNote}
-            >
-              {savingNote ? "שומר..." : "שמור"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DayNoteDialog date={noteDate} onClose={() => setNoteDate(null)} />
+
+      <ConfirmDialog
+        open={confirmCopy}
+        onOpenChange={setConfirmCopy}
+        title="העתקה מהשבוע הקודם"
+        description={
+          <>
+            כל השיבוצים של השבוע הקודם יועתקו לשבוע הזה, <strong>בלי המתקנים</strong>. כל מורה יבחר מתקן לשיבוצים שלו. שיבוצים
+            שכבר קיימים לא יועתקו פעמיים.
+          </>
+        }
+        confirmLabel="העתקה"
+        requireCode
+        onConfirm={() => copyLastWeek(weekStart)}
+      />
+    </div>
+  )
+}
+
+function StatTile({
+  value,
+  label,
+  tone,
+  pressed,
+  onClick,
+}: {
+  value: number
+  label: string
+  tone?: "warning" | "ok"
+  pressed?: boolean
+  onClick?: () => void
+}) {
+  const className = cn(
+    "rounded-2xl px-3 py-2.5 text-start ring-1 transition sm:min-w-[150px] sm:px-4 sm:py-3",
+    pressed ? "bg-warning text-ink ring-warning" : "bg-white/8 ring-white/12",
+    onClick && !pressed && "hover:bg-white/14",
+  )
+  const body = (
+    <>
+      <div className="flex items-center gap-2 text-2xl font-extrabold tabular-nums leading-none sm:text-[28px]">
+        {value}
+        {tone === "warning" && !pressed && <span className="size-2 rounded-full bg-warning shadow-[0_0_12px_var(--warning)]" />}
+        {tone === "ok" && <span className="size-2 rounded-full bg-emerald-400" />}
+      </div>
+      <div className={cn("mt-1 text-[11px] font-medium sm:text-xs", pressed ? "text-ink/75" : "text-white/65")}>{label}</div>
+    </>
+  )
+  return onClick ? (
+    <button type="button" onClick={onClick} aria-pressed={pressed} className={className}>
+      {body}
+    </button>
+  ) : (
+    <div className={className}>{body}</div>
+  )
+}
+
+/** Faint basketball-court lines in the hero background. */
+function CourtLines() {
+  return (
+    <svg
+      className="pointer-events-none absolute inset-0 size-full opacity-[0.07]"
+      viewBox="0 0 400 160"
+      preserveAspectRatio="xMidYMid slice"
+      aria-hidden="true"
+    >
+      <g fill="none" stroke="white" strokeWidth="1.5">
+        <rect x="8" y="8" width="384" height="144" rx="4" />
+        <line x1="200" y1="8" x2="200" y2="152" />
+        <circle cx="200" cy="80" r="26" />
+        <path d="M8 40h50a40 40 0 0 1 0 80H8" />
+        <path d="M392 40h-50a40 40 0 0 0 0 80h50" />
+      </g>
+    </svg>
+  )
+}
+
+function DayNoteBar({ date, note, onEdit }: { date: string; note: string; onEdit: (d: string) => void }) {
+  if (!note) {
+    return (
+      <button
+        type="button"
+        onClick={() => onEdit(date)}
+        className="no-print flex w-full items-center justify-center gap-2 rounded-xl border border-dashed py-2 text-sm text-muted-foreground hover:bg-card"
+      >
+        <NotebookPen className="size-4" />
+        הוספת הערה ליום
+      </button>
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onEdit(date)}
+      className="flex w-full items-start gap-2 rounded-xl bg-warning-soft px-3 py-2.5 text-start text-sm font-medium text-warning-foreground ring-1 ring-warning/40"
+    >
+      <NotebookPen className="mt-0.5 size-4 shrink-0" />
+      {note}
+    </button>
+  )
+}
+
+function MobileHourRow({
+  hour,
+  date,
+  items,
+  names,
+  issueOf,
+  colorOf,
+  onAdd,
+  onEdit,
+}: {
+  hour: LessonHour
+  date: string
+  items: Booking[]
+  names: { teacher: (id: string) => string; grade: (id: string) => string; hall: (id: string) => string }
+  issueOf: (b: Booking) => BookingIssue
+  colorOf: (teacherId: string) => TeacherColor
+  onAdd: (date: string, hourId: string) => void
+  onEdit: (b: Booking) => void
+}) {
+  return (
+    <div className="flex gap-3 border-b border-border/60 p-3 last:border-b-0">
+      <div className="w-14 shrink-0 pt-1">
+        <div className="text-[11px] font-semibold text-muted-foreground">שיעור {hour.label}</div>
+        <div className="text-base font-extrabold tabular-nums leading-tight">{hour.start}</div>
+        <div className="text-[11px] tabular-nums text-muted-foreground">{hour.end}</div>
+      </div>
+      <div className="min-w-0 flex-1 space-y-1.5">
+        {items.map((b) => (
+          <BookingCard
+            key={b.id}
+            booking={b}
+            teacherName={names.teacher(b.teacherId)}
+            gradeName={names.grade(b.gradeId)}
+            hallName={names.hall(b.hallId)}
+            issue={issueOf(b)}
+            color={colorOf(b.teacherId)}
+            onClick={() => onEdit(b)}
+          />
+        ))}
+        <button
+          type="button"
+          onClick={() => onAdd(date, hour.id)}
+          className={cn(
+            "no-print flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border text-sm font-semibold text-muted-foreground active:bg-accent active:text-primary",
+            items.length ? "h-9" : "h-12",
+          )}
+        >
+          <Plus className="size-4" />
+          שיבוץ
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function EmptySetup() {
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed bg-card p-10 text-center">
+      <div className="rounded-full bg-accent p-4 text-primary">
+        <Settings className="size-7" />
+      </div>
+      <h2 className="text-lg font-bold">המערכת עוד לא מוכנה לשיבוץ</h2>
+      <p className="max-w-sm text-muted-foreground">
+        כדי להתחיל צריך להגדיר מורים, מתקנים, כיתות ושעות שיעורים בעמוד ההגדרות.
+      </p>
+      <Button asChild>
+        <Link href="/settings">להגדרות</Link>
+      </Button>
     </div>
   )
 }

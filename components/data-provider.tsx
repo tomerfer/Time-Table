@@ -1,356 +1,271 @@
 "use client"
 
 import type React from "react"
-import { createContext, useContext, useEffect, useState } from "react"
-import type { Teacher, Hall, Grade, LessonHour, Booking, HallClosure, DayNote } from "@/lib/types"
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { v4 as uuidv4 } from "uuid"
-import { addDays, format, parseISO, subWeeks } from "date-fns"
+import { addDays } from "date-fns"
+import { toast } from "sonner"
+import { AlertTriangle, RefreshCw } from "lucide-react"
+import type { Teacher, Hall, Grade, LessonHour, Booking, HallClosure, DayNote } from "@/lib/types"
+import { parseISODate, toISODate } from "@/lib/schedule"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
-  getTeachers,
+  type AllData,
+  getAllData,
   addTeacherAction,
+  renameTeacherAction,
   removeTeacherAction,
-  getHalls,
   addHallAction,
+  renameHallAction,
   removeHallAction,
-  getGrades,
   addGradeAction,
+  renameGradeAction,
   removeGradeAction,
-  getLessonHours,
   addLessonHourAction,
+  updateLessonHourAction,
   removeLessonHourAction,
-  getBookings,
   addBookingAction,
+  addBookingsAction,
   updateBookingAction,
   removeBookingAction,
-  getDayNotes,
-  addDayNoteAction,
-  updateDayNoteAction,
-  getHallClosures,
+  saveDayNoteAction,
+  removeDayNoteByDateAction,
   addHallClosureAction,
   removeHallClosureAction,
 } from "@/app/actions"
 
-interface DataContextType {
-  teachers: Teacher[]
-  halls: Hall[]
-  grades: Grade[]
-  hours: LessonHour[]
-  bookings: Booking[]
-  hallClosures: HallClosure[]
-  dayNotes: DayNote[]
-  addTeacher: (name: string) => void
-  removeTeacher: (id: string) => void
-  addHall: (name: string) => void
-  removeHall: (id: string) => void
-  addGrade: (name: string) => void
-  removeGrade: (id: string) => void
-  addHour: (start: string, end: string, label: string) => void
-  removeHour: (id: string) => void
-  addBooking: (booking: Omit<Booking, "id">) => void
-  updateBooking: (booking: Booking) => void
-  removeBooking: (id: string) => void
-  copyLastWeek: (currentWeekStart: Date) => void
-  addHallClosure: (closure: Omit<HallClosure, "id">) => void
-  removeHallClosure: (id: string) => void
-  isHallAvailable: (hallId: string, date: string, hourStart: string, hourEnd: string) => boolean
-  getClosedHalls: (date: string, hourStart: string, hourEnd: string) => Hall[]
-  updateDayNote: (date: string, note: string) => Promise<void>
+export type NamedKind = "teachers" | "halls" | "grades"
+
+interface DataContextType extends AllData {
+  reload: () => Promise<void>
+  addNamed: (kind: NamedKind, name: string) => Promise<void>
+  renameNamed: (kind: NamedKind, id: string, name: string) => Promise<void>
+  removeNamed: (kind: NamedKind, id: string) => Promise<void>
+  addHour: (hour: Omit<LessonHour, "id">) => Promise<void>
+  updateHour: (hour: LessonHour) => Promise<void>
+  removeHour: (id: string) => Promise<void>
+  addBooking: (booking: Omit<Booking, "id">) => Promise<void>
+  updateBooking: (booking: Booking) => Promise<void>
+  removeBooking: (id: string) => Promise<void>
+  copyLastWeek: (weekStart: Date) => Promise<void>
+  addHallClosure: (closure: Omit<HallClosure, "id">) => Promise<void>
+  removeHallClosure: (id: string) => Promise<void>
+  saveDayNote: (date: string, note: string) => Promise<void>
   getDayNote: (date: string) => string
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined)
 
+const EMPTY: AllData = { teachers: [], halls: [], grades: [], hours: [], bookings: [], dayNotes: [], hallClosures: [] }
+
+const SAVE_ERROR = "השמירה נכשלה. בדקו את החיבור לאינטרנט ונסו שוב."
+
+const sortHours = (hours: LessonHour[]) => [...hours].sort((a, b) => a.start.localeCompare(b.start))
+
 export function DataProvider({ children }: { children: React.ReactNode }) {
-  const [teachers, setTeachers] = useState<Teacher[]>([])
-  const [halls, setHalls] = useState<Hall[]>([])
-  const [grades, setGrades] = useState<Grade[]>([])
-  const [hours, setHours] = useState<LessonHour[]>([])
-  const [bookings, setBookings] = useState<Booking[]>([])
-  const [hallClosures, setHallClosures] = useState<HallClosure[]>([])
-  const [dayNotes, setDayNotes] = useState<DayNote[]>([])
-  const [isLoaded, setIsLoaded] = useState(false)
+  const [data, setData] = useState<AllData>(EMPTY)
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading")
+  const dataRef = useRef(data)
+  dataRef.current = data
 
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        const [
-          fetchedTeachers,
-          fetchedHalls,
-          fetchedGrades,
-          fetchedHours,
-          fetchedBookings,
-          fetchedDayNotes,
-          fetchedClosures,
-        ] = await Promise.all([
-          getTeachers(),
-          getHalls(),
-          getGrades(),
-          getLessonHours(),
-          getBookings(),
-          getDayNotes(),
-          getHallClosures(),
-        ])
-
-        setTeachers(fetchedTeachers)
-        setHalls(fetchedHalls)
-        setGrades(fetchedGrades)
-        setHours(fetchedHours)
-        setBookings(fetchedBookings)
-        setDayNotes(fetchedDayNotes)
-        setHallClosures(fetchedClosures)
-      } catch (error) {
-        console.error("Failed to load data from database", error)
-      } finally {
-        setIsLoaded(true)
-      }
+  const reload = useCallback(async () => {
+    try {
+      const fresh = await getAllData()
+      setData({ ...fresh, hours: sortHours(fresh.hours) })
+      setStatus("ready")
+    } catch (error) {
+      console.error("Failed to load data", error)
+      setStatus((s) => (s === "ready" ? s : "error"))
     }
-    loadData()
   }, [])
 
-  const addTeacher = async (name: string) => {
-    const newTeacher = { id: uuidv4(), name }
-    setTeachers((prev) => [...prev, newTeacher])
-    await addTeacherAction(newTeacher)
+  useEffect(() => {
+    reload()
+    // Other teachers book at the same time: refresh when the tab comes back into view.
+    const onVisible = () => document.visibilityState === "visible" && reload()
+    document.addEventListener("visibilitychange", onVisible)
+    return () => document.removeEventListener("visibilitychange", onVisible)
+  }, [reload])
+
+  /** Updates the screen at once, saves in the background, and rolls back with a message if saving fails. */
+  const optimistic = useCallback(
+    async (change: (d: AllData) => AllData, save: () => Promise<unknown>, success?: string) => {
+      const before = dataRef.current
+      setData((d) => change(d))
+      try {
+        await save()
+        if (success) toast.success(success)
+      } catch (error) {
+        console.error(error)
+        setData(before)
+        toast.error(SAVE_ERROR)
+        throw error
+      }
+    },
+    [],
+  )
+
+  const quiet = (p: Promise<void>) => p.catch(() => undefined)
+
+  const addNamed = (kind: NamedKind, name: string) => {
+    const item = { id: uuidv4(), name: name.trim() }
+    const save = kind === "teachers" ? addTeacherAction : kind === "halls" ? addHallAction : addGradeAction
+    return quiet(optimistic((d) => ({ ...d, [kind]: [...d[kind], item] }), () => save(item)))
   }
 
-  const removeTeacher = async (id: string) => {
-    setTeachers((prev) => prev.filter((t) => t.id !== id))
-    await removeTeacherAction(id)
+  const renameNamed = (kind: NamedKind, id: string, name: string) => {
+    const save = kind === "teachers" ? renameTeacherAction : kind === "halls" ? renameHallAction : renameGradeAction
+    return quiet(
+      optimistic(
+        (d) => ({ ...d, [kind]: d[kind].map((r) => (r.id === id ? { ...r, name: name.trim() } : r)) }),
+        () => save(id, name),
+      ),
+    )
   }
 
-  const addHall = async (name: string) => {
-    const newHall = { id: uuidv4(), name }
-    setHalls((prev) => [...prev, newHall])
-    await addHallAction(newHall)
+  const removeNamed = (kind: NamedKind, id: string) => {
+    const save = kind === "teachers" ? removeTeacherAction : kind === "halls" ? removeHallAction : removeGradeAction
+    return quiet(
+      optimistic(
+        (d) => ({
+          ...d,
+          [kind]: d[kind].filter((r) => r.id !== id),
+          hallClosures: kind === "halls" ? d.hallClosures.filter((c) => c.hallId !== id) : d.hallClosures,
+        }),
+        () => save(id),
+        "נמחק",
+      ),
+    )
   }
 
-  const removeHall = async (id: string) => {
-    setHalls((prev) => prev.filter((h) => h.id !== id))
-    await removeHallAction(id)
+  const addHour = (hour: Omit<LessonHour, "id">) => {
+    const item = { ...hour, id: uuidv4() }
+    return quiet(
+      optimistic((d) => ({ ...d, hours: sortHours([...d.hours, item]) }), () => addLessonHourAction(item)),
+    )
   }
 
-  const addGrade = async (name: string) => {
-    const newGrade = { id: uuidv4(), name }
-    setGrades((prev) => [...prev, newGrade])
-    await addGradeAction(newGrade)
+  const updateHour = (hour: LessonHour) =>
+    quiet(
+      optimistic(
+        (d) => ({ ...d, hours: sortHours(d.hours.map((h) => (h.id === hour.id ? hour : h))) }),
+        () => updateLessonHourAction(hour),
+      ),
+    )
+
+  const removeHour = (id: string) =>
+    quiet(optimistic((d) => ({ ...d, hours: d.hours.filter((h) => h.id !== id) }), () => removeLessonHourAction(id), "נמחק"))
+
+  const addBooking = (booking: Omit<Booking, "id">) => {
+    const item = { ...booking, id: uuidv4() }
+    return optimistic((d) => ({ ...d, bookings: [...d.bookings, item] }), () => addBookingAction(item), "השיבוץ נשמר")
   }
 
-  const removeGrade = async (id: string) => {
-    setGrades((prev) => prev.filter((g) => g.id !== id))
-    await removeGradeAction(id)
-  }
+  const updateBooking = (booking: Booking) =>
+    optimistic(
+      (d) => ({ ...d, bookings: d.bookings.map((b) => (b.id === booking.id ? booking : b)) }),
+      () => updateBookingAction(booking),
+      "השינויים נשמרו",
+    )
 
-  const addHour = async (start: string, end: string, label: string) => {
-    const newHour = { id: uuidv4(), startTime: start, endTime: end, label }
-    setHours((prev) => [...prev, newHour])
-    await addLessonHourAction(newHour)
-  }
+  const removeBooking = (id: string) =>
+    optimistic(
+      (d) => ({ ...d, bookings: d.bookings.filter((b) => b.id !== id) }),
+      () => removeBookingAction(id),
+      "השיבוץ נמחק",
+    )
 
-  const removeHour = async (id: string) => {
-    setHours((prev) => prev.filter((h) => h.id !== id))
-    await removeLessonHourAction(id)
-  }
+  const copyLastWeek = async (weekStart: Date) => {
+    const { bookings } = dataRef.current
+    const from = toISODate(addDays(weekStart, -7))
+    const to = toISODate(addDays(weekStart, -1))
+    const lastWeek = bookings.filter((b) => b.date >= from && b.date <= to)
 
-  const addBooking = async (booking: Omit<Booking, "id">) => {
-    const newBooking = { ...booking, id: uuidv4() }
-    setBookings((prev) => [...prev, newBooking])
-    await addBookingAction(newBooking)
-  }
-
-  const updateBooking = async (booking: Booking) => {
-    setBookings((prev) => prev.map((b) => (b.id === booking.id ? booking : b)))
-    await updateBookingAction(booking)
-  }
-
-  const removeBooking = async (id: string) => {
-    setBookings((prev) => prev.filter((b) => b.id !== id))
-    await removeBookingAction(id)
-  }
-
-  const copyLastWeek = async (currentWeekStart: Date) => {
-    const lastWeekStart = subWeeks(currentWeekStart, 1)
-    const lastWeekEnd = addDays(lastWeekStart, 6)
-
-    const lastWeekBookings = bookings.filter((b) => {
-      const date = parseISO(b.date)
-      return date >= lastWeekStart && date <= lastWeekEnd
-    })
-
-    if (lastWeekBookings.length === 0) {
-      alert("לא נמצאו שיבוצים בשבוע שעבר")
+    if (lastWeek.length === 0) {
+      toast.info("לא נמצאו שיבוצים בשבוע הקודם")
       return
     }
 
-    const newBookings: Booking[] = []
-    let skippedCount = 0
-
-    for (const b of lastWeekBookings) {
-      const oldDate = parseISO(b.date)
-      const newDate = addDays(oldDate, 7)
-      const newDateStr = format(newDate, "yyyy-MM-dd")
-
+    const fresh: Booking[] = []
+    for (const b of lastWeek) {
+      const date = toISODate(addDays(parseISODate(b.date), 7))
       const exists = bookings.some(
-        (existing) =>
-          existing.date === newDateStr &&
-          existing.hourId === b.hourId &&
-          existing.teacherId === b.teacherId &&
-          existing.gradeId === b.gradeId &&
-          existing.groupType === b.groupType,
+        (e) =>
+          e.date === date &&
+          e.hourId === b.hourId &&
+          e.teacherId === b.teacherId &&
+          e.gradeId === b.gradeId &&
+          e.groupType === b.groupType,
       )
-
-      if (!exists) {
-        newBookings.push({
-          ...b,
-          id: uuidv4(),
-          date: newDateStr,
-          hallId: "",
-        })
-      } else {
-        skippedCount++
-      }
+      if (!exists) fresh.push({ ...b, id: uuidv4(), date, hallId: "" })
     }
+    const skipped = lastWeek.length - fresh.length
 
-    if (newBookings.length === 0) {
-      alert("כל השיבוצים מהשבוע שעבר כבר קיימים בשבווע זה")
+    if (fresh.length === 0) {
+      toast.info("כל השיבוצים מהשבוע הקודם כבר קיימים בשבוע הזה")
       return
     }
 
-    for (const booking of newBookings) {
-      await addBookingAction(booking)
+    await quiet(
+      optimistic(
+        (d) => ({ ...d, bookings: [...d.bookings, ...fresh] }),
+        () => addBookingsAction(fresh),
+        `הועתקו ${fresh.length} שיבוצים, בלי מתקנים${skipped ? ` (${skipped} כבר היו קיימים)` : ""}. כל מורה בוחר מתקן.`,
+      ),
+    )
+  }
+
+  const addHallClosure = (closure: Omit<HallClosure, "id">) => {
+    const item = { ...closure, id: uuidv4() }
+    return quiet(
+      optimistic((d) => ({ ...d, hallClosures: [...d.hallClosures, item] }), () => addHallClosureAction(item), "הסגירה נוספה"),
+    )
+  }
+
+  const removeHallClosure = (id: string) =>
+    quiet(
+      optimistic(
+        (d) => ({ ...d, hallClosures: d.hallClosures.filter((c) => c.id !== id) }),
+        () => removeHallClosureAction(id),
+        "הסגירה הוסרה",
+      ),
+    )
+
+  const saveDayNote = (date: string, note: string) => {
+    const text = note.trim()
+    const existing = dataRef.current.dayNotes.find((n) => n.date === date)
+    if (!text) {
+      if (!existing) return Promise.resolve()
+      return optimistic(
+        (d) => ({ ...d, dayNotes: d.dayNotes.filter((n) => n.date !== date) }),
+        () => removeDayNoteByDateAction(date),
+        "ההערה נמחקה",
+      )
     }
-
-    setBookings((prev) => [...prev, ...newBookings])
-
-    const message =
-      skippedCount > 0
-        ? `הועתקו ${newBookings.length} שיבוצים משבוע שעבר (ללא שמות אולמות). ${skippedCount} שיבוצים דומים כבר היו קיימים ולא הועתקו.`
-        : `הועתקו ${newBookings.length} שיבוצים משבוע שעבר (ללא שמות אולמות)`
-
-    alert(message)
+    const item = { id: existing?.id ?? uuidv4(), date, note: text }
+    return optimistic(
+      (d) => ({ ...d, dayNotes: [...d.dayNotes.filter((n) => n.date !== date), item] }),
+      () => saveDayNoteAction(item),
+      "ההערה נשמרה",
+    )
   }
 
-  const addHallClosure = async (closure: Omit<HallClosure, "id">) => {
-    const newClosure = { ...closure, id: uuidv4() }
-    setHallClosures((prev) => [...prev, newClosure])
-    await addHallClosureAction(newClosure)
-  }
+  const getDayNote = (date: string) => data.dayNotes.find((n) => n.date === date)?.note ?? ""
 
-  const removeHallClosure = async (id: string) => {
-    setHallClosures((prev) => prev.filter((c) => c.id !== id))
-    await removeHallClosureAction(id)
-  }
-
-  const isHallAvailable = (hallId: string, date: string, hourStart: string, hourEnd: string): boolean => {
-    const targetDate = new Date(date)
-    const dayOfWeek = targetDate.getDay()
-
-    for (const closure of hallClosures) {
-      if (closure.hallId !== hallId) continue
-
-      if (closure.closureType === "weekly" && closure.dayOfWeek === dayOfWeek) {
-        if (!closure.startTime || !closure.endTime) {
-          return false
-        }
-        if (timeRangesOverlap(hourStart, hourEnd, closure.startTime, closure.endTime)) {
-          return false
-        }
-      }
-
-      if (closure.closureType === "oneTime" && closure.specificDate === date) {
-        if (!closure.startTime || !closure.endTime) {
-          return false
-        }
-        if (timeRangesOverlap(hourStart, hourEnd, closure.startTime, closure.endTime)) {
-          return false
-        }
-      }
-    }
-
-    return true
-  }
-
-  const getClosedHalls = (date: string, hourStart: string, hourEnd: string): Hall[] => {
-    const targetDate = new Date(date)
-    const dayOfWeek = targetDate.getDay()
-    const closedHallIds = new Set<string>()
-
-    for (const closure of hallClosures) {
-      if (closure.closureType === "weekly" && closure.dayOfWeek === dayOfWeek) {
-        if (!closure.startTime || !closure.endTime) {
-          closedHallIds.add(closure.hallId)
-        } else if (timeRangesOverlap(hourStart, hourEnd, closure.startTime, closure.endTime)) {
-          closedHallIds.add(closure.hallId)
-        }
-      }
-
-      if (closure.closureType === "oneTime" && closure.specificDate === date) {
-        if (!closure.startTime || !closure.endTime) {
-          closedHallIds.add(closure.hallId)
-        } else if (timeRangesOverlap(hourStart, hourEnd, closure.startTime, closure.endTime)) {
-          closedHallIds.add(closure.hallId)
-        }
-      }
-    }
-
-    return halls.filter((h) => closedHallIds.has(h.id))
-  }
-
-  const updateDayNote = async (date: string, note: string): Promise<void> => {
-    try {
-      const normalizedDate = date.split("T")[0]
-      const existingNote = dayNotes.find((n) => n.date === normalizedDate)
-
-      if (note.trim() === "") {
-        if (existingNote) {
-          setDayNotes((prev) => prev.filter((n) => n.date !== normalizedDate))
-        }
-      } else {
-        if (existingNote) {
-          const updated = { ...existingNote, note }
-          setDayNotes((prev) => prev.map((n) => (n.date === normalizedDate ? updated : n)))
-          await updateDayNoteAction(updated)
-        } else {
-          const newNote = { id: uuidv4(), date: normalizedDate, note }
-          setDayNotes((prev) => [...prev, newNote])
-          await addDayNoteAction(newNote)
-        }
-      }
-    } catch (error) {
-      console.error("[v0] Error updating day note:", error)
-      throw error
-    }
-  }
-
-  const getDayNote = (date: string): string => {
-    const normalizedDate = date.split("T")[0]
-    return dayNotes.find((n) => n.date === normalizedDate)?.note || ""
-  }
-
-  const timeRangesOverlap = (start1: string, end1: string, start2: string, end2: string): boolean => {
-    return start1 < end2 && end1 > start2
-  }
-
-  if (!isLoaded) {
-    return null
-  }
+  if (status === "loading") return <LoadingScreen />
+  if (status === "error") return <ErrorScreen onRetry={() => (setStatus("loading"), reload())} />
 
   return (
     <DataContext.Provider
       value={{
-        teachers,
-        halls,
-        grades,
-        hours,
-        bookings,
-        hallClosures,
-        dayNotes,
-        addTeacher,
-        removeTeacher,
-        addHall,
-        removeHall,
-        addGrade,
-        removeGrade,
+        ...data,
+        reload,
+        addNamed,
+        renameNamed,
+        removeNamed,
         addHour,
+        updateHour,
         removeHour,
         addBooking,
         updateBooking,
@@ -358,14 +273,41 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         copyLastWeek,
         addHallClosure,
         removeHallClosure,
-        isHallAvailable,
-        getClosedHalls,
-        updateDayNote,
+        saveDayNote,
         getDayNote,
       }}
     >
       {children}
     </DataContext.Provider>
+  )
+}
+
+function LoadingScreen() {
+  return (
+    <div className="mx-auto w-full max-w-[1400px] space-y-4 p-4" aria-busy="true" aria-label="טוען">
+      <Skeleton className="h-14 w-full rounded-xl" />
+      <div className="grid grid-cols-6 gap-2">
+        {Array.from({ length: 36 }).map((_, i) => (
+          <Skeleton key={i} className="h-16 rounded-lg" />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ErrorScreen({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center gap-4 p-10 text-center">
+      <div className="rounded-full bg-destructive/10 p-4 text-destructive">
+        <AlertTriangle className="size-8" />
+      </div>
+      <h1 className="text-xl font-bold">לא הצלחנו לטעון את המערכת</h1>
+      <p className="text-muted-foreground">ייתכן שיש בעיה בחיבור לאינטרנט. נסו שוב בעוד רגע.</p>
+      <Button onClick={onRetry} size="lg">
+        <RefreshCw className="size-4" />
+        נסו שוב
+      </Button>
+    </div>
   )
 }
 

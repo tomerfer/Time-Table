@@ -1,82 +1,82 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { X } from "lucide-react"
+import { addDays } from "date-fns"
+import { BellRing } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { hasSeenNotification, markNotificationAsSeen } from "@/app/actions"
+import { israelNow, toISODate } from "@/lib/schedule"
+
+const TYPE = "weekly_reminder"
+
+function browserId() {
+  try {
+    let id = localStorage.getItem("browserId")
+    if (!id) {
+      id = `browser_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
+      localStorage.setItem("browserId", id)
+    }
+    return id
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The weekly reminder: shown once per browser, from Wednesday 10:00 until the
+ * Thursday 14:00 deadline (it used to show only between 10:00 and 10:05).
+ */
+function reminderWindowKey(): string | null {
+  const now = israelNow()
+  const day = now.getDay()
+  const minutes = now.getHours() * 60 + now.getMinutes()
+  if (day === 3 && minutes >= 10 * 60) return toISODate(now)
+  if (day === 4 && minutes < 14 * 60) return toISODate(addDays(now, -1))
+  return null
+}
 
 export function NotificationBanner() {
-  const [show, setShow] = useState(false)
+  const [open, setOpen] = useState(false)
 
   useEffect(() => {
-    const checkNotification = async () => {
-      const now = new Date()
-
-      // Convert to Israel timezone
-      const israelTime = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Jerusalem" }))
-
-      const dayOfWeek = israelTime.getDay() // 0=Sunday, 3=Wednesday
-      const hour = israelTime.getHours()
-      const minutes = israelTime.getMinutes()
-
-      // Check if it's Wednesday (3) at 10:00
-      if (dayOfWeek === 3 && hour === 10 && minutes >= 0 && minutes < 5) {
-        const today = israelTime.toISOString().split("T")[0]
-
-        // Generate a user identifier (using browser fingerprint or session)
-        const userId = getBrowserId()
-
-        // Check if already shown today via database
-        const alreadySeen = await hasSeenNotification(userId, today, "weekly_reminder")
-
-        if (!alreadySeen) {
-          setShow(true)
-          await markNotificationAsSeen(userId, today, "weekly_reminder")
-        }
-      }
+    let cancelled = false
+    const check = async () => {
+      const wednesday = reminderWindowKey()
+      const id = browserId()
+      if (!wednesday || !id) return
+      if (await hasSeenNotification(id, wednesday, TYPE)) return
+      if (cancelled) return
+      setOpen(true)
+      markNotificationAsSeen(id, wednesday, TYPE)
     }
-
-    // Check immediately
-    checkNotification()
-
-    // Check every minute
-    const interval = setInterval(checkNotification, 60000)
-
-    return () => clearInterval(interval)
+    check()
+    const interval = setInterval(check, 60_000)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
   }, [])
 
-  const getBrowserId = () => {
-    let browserId = localStorage.getItem("browserId")
-    if (!browserId) {
-      browserId = `browser_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`
-      localStorage.setItem("browserId", browserId)
-    }
-    return browserId
-  }
-
-  if (!show) return null
-
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-lg shadow-2xl max-w-md w-full p-6 relative animate-in fade-in zoom-in duration-300">
-        <Button variant="ghost" size="icon" className="absolute left-2 top-2" onClick={() => setShow(false)}>
-          <X className="h-4 w-4" />
-        </Button>
-
-        <div className="text-center space-y-4 mt-2">
-          <div className="text-4xl">📢</div>
-          <h2 className="text-2xl font-bold text-primary">תזכורת חשובה</h2>
-          <div className="text-right space-y-2 text-lg leading-relaxed">
-            <p>שלום לכולם,</p>
-            <p className="font-semibold">מזכירה לכם למלא את שיבוץ המתקנים לשבוע הבא עד מחר ב-14:00.</p>
-            <p>תודה רבה,</p>
-            <p className="font-bold">אושרת</p>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="sm:max-w-md" dir="rtl">
+        <DialogHeader className="items-center text-center sm:text-center">
+          <div className="mb-2 rounded-full bg-warning-soft p-4 text-warning-foreground">
+            <BellRing className="size-8" />
           </div>
-          <Button onClick={() => setShow(false)} className="w-full mt-4" size="lg">
-            הבנתי
-          </Button>
+          <DialogTitle className="text-2xl">תזכורת לשיבוץ</DialogTitle>
+          <DialogDescription className="text-base">שלום לכולם,</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 text-center text-lg leading-relaxed">
+          <p className="font-semibold">מזכירה לכם למלא את שיבוץ המתקנים לשבוע הבא עד יום חמישי ב-14:00.</p>
+          <p>תודה רבה,</p>
+          <p className="font-bold">אושרת</p>
         </div>
-      </div>
-    </div>
+        <Button onClick={() => setOpen(false)} size="lg" className="mt-2 w-full">
+          הבנתי
+        </Button>
+      </DialogContent>
+    </Dialog>
   )
 }
