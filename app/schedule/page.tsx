@@ -52,7 +52,7 @@ import {
   toISODate,
   weekStartOf,
 } from "@/lib/schedule"
-import { type ExportMode, exportTimetables } from "@/lib/export-word"
+import { type ExportMode, exportTimetablesPdf } from "@/lib/export-pdf"
 import { cn } from "@/lib/utils"
 
 type Slot = { date: string; hourId: string; booking?: Booking }
@@ -198,33 +198,34 @@ export default function SchedulePage() {
   const setupMissing = hours.length === 0 || teachers.length === 0 || halls.length === 0 || grades.length === 0
 
   /** One designed timetable page per teacher / per hall. A teacher or hall chosen in the filter exports only that one. */
-  const exportWord = async (mode: ExportMode) => {
+  const exportPdf = async (mode: ExportMode) => {
     const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "he")
     const entities =
       mode === "teacher"
         ? teachers.filter((t) => teacherFilter === "all" || t.id === teacherFilter).sort(byName)
         : halls.filter((h) => hallFilter === "all" || h.id === hallFilter).sort(byName)
+    const id = toast.loading("מכין PDF מעוצב…")
     try {
-      const pages = await exportTimetables({ mode, entities, days, hours, bookings, notes: dayNotes, lookup: names, colorOf })
+      const pages = await exportTimetablesPdf({ mode, entities, days, hours, bookings, notes: dayNotes, lookup: names, colorOf })
       const what = mode === "teacher" ? "מורים" : "מתקנים"
-      if (pages === 0) toast.info(`אין שיבוצים לייצוא בשבוע הזה`)
-      else toast.success(pages === 1 ? "הקובץ ירד" : `הקובץ ירד · ${pages} ${what}, עמוד לכל אחד`)
+      if (pages === 0) toast.info("אין שיבוצים לייצוא בשבוע הזה", { id })
+      else toast.success(pages === 1 ? "ה-PDF ירד" : `ה-PDF ירד · ${pages} ${what}, עמוד לכל אחד`, { id })
     } catch (e) {
       console.error(e)
-      toast.error("הייצוא ל-Word נכשל")
+      toast.error("יצירת ה-PDF נכשלה", { id })
     }
   }
 
   const exportItems = (
     <>
-      <DropdownMenuItem onSelect={() => exportWord("teacher")} className="rounded-xl py-2.5">
+      <DropdownMenuItem onSelect={() => exportPdf("teacher")} className="rounded-xl py-2.5">
         <Users />
         <div>
           <div>{teacherFilter !== "all" ? `מערכת של ${names.teacher(teacherFilter)}` : "לפי מורה"}</div>
           <div className="text-xs text-muted-foreground">{teacherFilter !== "all" ? "עמוד אחד" : "עמוד לכל מורה"}</div>
         </div>
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => exportWord("hall")} className="rounded-xl py-2.5">
+      <DropdownMenuItem onSelect={() => exportPdf("hall")} className="rounded-xl py-2.5">
         <MapPin />
         <div>
           <div>{hallFilter !== "all" ? `מערכת של ${names.hall(hallFilter)}` : "לפי מתקן"}</div>
@@ -289,12 +290,12 @@ export default function SchedulePage() {
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" className={cn(GLASS, "hidden sm:inline-flex")}>
                   <FileDown />
-                  ייצוא ל-Word
+                  ייצוא ל-PDF
                   <ChevronDown className="size-3.5 opacity-70" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-60 rounded-2xl p-1.5">
-                <DropdownMenuLabel className="text-xs text-muted-foreground">מערכת שעות מעוצבת ל-Word</DropdownMenuLabel>
+                <DropdownMenuLabel className="text-xs text-muted-foreground">מערכת שעות מעוצבת ל-PDF</DropdownMenuLabel>
                 {exportItems}
               </DropdownMenuContent>
             </DropdownMenu>
@@ -312,7 +313,7 @@ export default function SchedulePage() {
                   </DropdownMenuItem>
                 )}
                 <div className="sm:hidden">
-                  <DropdownMenuLabel className="text-xs text-muted-foreground">ייצוא ל-Word</DropdownMenuLabel>
+                  <DropdownMenuLabel className="text-xs text-muted-foreground">ייצוא ל-PDF</DropdownMenuLabel>
                   {exportItems}
                   <DropdownMenuSeparator />
                 </div>
