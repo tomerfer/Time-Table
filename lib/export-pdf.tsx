@@ -88,7 +88,12 @@ export async function exportTimetablesPdf(opts: {
   const keyOf = (b: Booking) => (mode === "teacher" ? b.teacherId : b.hallId)
   const weekDates = new Set(days.map(toISODate))
   const week = bookings.filter((b) => weekDates.has(b.date))
-  const pages = entities.filter((e) => week.some((b) => keyOf(b) === e.id))
+  const pages =
+    mode === "all"
+      ? week.length
+        ? [{ id: "all", name: "מערכת שבועית מלאה" }]
+        : []
+      : entities.filter((e) => week.some((b) => keyOf(b) === e.id))
   if (pages.length === 0) return 0
 
   // Off-screen, but rendered (html-to-image needs real layout).
@@ -122,8 +127,9 @@ export async function exportTimetablesPdf(opts: {
       pdf.addImage(image, "JPEG", 0, 0, pdfW, pdfH, undefined, "FAST")
     }
 
-    const single = pages.length === 1 ? `-${pages[0].name}` : ""
-    pdf.save(`מערכת-${mode === "teacher" ? "מורים" : "מתקנים"}${single}-${toISODate(days[0])}.pdf`)
+    const kind = mode === "teacher" ? "מורים" : mode === "hall" ? "מתקנים" : "שבועית-מלאה"
+    const single = mode !== "all" && pages.length === 1 ? `-${pages[0].name}` : ""
+    pdf.save(`מערכת-${kind}${single}-${toISODate(days[0])}.pdf`)
     return pages.length
   } finally {
     root.unmount()

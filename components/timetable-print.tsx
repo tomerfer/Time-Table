@@ -6,7 +6,8 @@ import type { Booking, DayNote, LessonHour } from "@/lib/types"
 import { GROUP_TYPES } from "@/lib/types"
 import { DAY_NAMES, type TeacherColor, toISODate } from "@/lib/schedule"
 
-export type PrintMode = "teacher" | "hall"
+/** teacher / hall: a page each. all: one overview page of every teacher and facility. */
+export type PrintMode = "teacher" | "hall" | "all"
 
 export type PrintLookup = {
   teacher: (id: string) => string
@@ -130,10 +131,40 @@ function HallLesson({ items, lookup, colorOf }: { items: Booking[]; lookup: Prin
   )
 }
 
+/** One lesson in the all-in-one overview: teacher colour, teacher, facility, class. */
+function OverviewChip({ b, lookup, color }: { b: Booking; lookup: PrintLookup; color: TeacherColor }) {
+  const group = groupOf(b)
+  // Two short lines, nothing truncated: teacher + facility, then class + group.
+  return (
+    <div
+      className="rounded-lg px-2 py-[3px] text-start leading-tight"
+      style={{ background: color.bg, boxShadow: `inset -3px 0 0 ${color.border}` }}
+    >
+      <div className="flex flex-wrap items-center gap-x-1.5 text-[11px]">
+        <span className="font-extrabold" style={{ color: color.text }}>
+          {lookup.teacher(b.teacherId)}
+        </span>
+        {b.hallId ? (
+          <span className="flex items-center gap-0.5 font-bold text-slate-700">
+            <Pin />
+            {lookup.hall(b.hallId)}
+          </span>
+        ) : (
+          <span className="rounded-full bg-rose-100 px-1.5 font-bold text-rose-800">ללא מתקן</span>
+        )}
+      </div>
+      <div className="text-[10.5px] font-medium text-slate-600">
+        {lookup.grade(b.gradeId)}
+        {group && ` · ${group}`}
+      </div>
+    </div>
+  )
+}
+
 function Page({ entity, props }: { entity: { id: string; name: string }; props: PrintProps }) {
   const { mode, days, hours, week, notes, lookup, colorOf } = props
   const dates = days.map(toISODate)
-  const mine = week.filter((b) => (mode === "teacher" ? b.teacherId === entity.id : b.hallId === entity.id))
+  const mine = mode === "all" ? week : week.filter((b) => (mode === "teacher" ? b.teacherId === entity.id : b.hallId === entity.id))
   const noteOf = (date: string) => notes.find((n) => n.date === date)?.note ?? ""
   const hasNotes = dates.some((d) => noteOf(d))
   const accent: TeacherColor | null = mode === "teacher" ? colorOf(entity.id) : null
@@ -176,7 +207,7 @@ function Page({ entity, props }: { entity: { id: string; name: string }; props: 
             {entity.name}
           </div>
           <div className="mt-1.5 text-[13.5px] font-medium text-slate-600">
-            {mode === "teacher" ? "מערכת שעות אישית" : "מערכת שעות מתקן"} · {range}
+            {mode === "teacher" ? "מערכת שעות אישית" : mode === "hall" ? "מערכת שעות מתקן" : "כל המורים וכל המתקנים"} · {range}
           </div>
         </div>
         <div className="rounded-[20px] bg-white/80 px-5 py-2 text-center shadow-sm ring-1 ring-black/5">
@@ -226,6 +257,15 @@ function Page({ entity, props }: { entity: { id: string; name: string }; props: 
             {dates.map((date) => {
               const items = mine.filter((b) => b.date === date && b.hourId === hour.id)
               if (items.length === 0) return <div key={date} className="rounded-xl bg-slate-50 ring-1 ring-slate-100" />
+              if (mode === "all") {
+                return (
+                  <div key={date} className="flex flex-col justify-center gap-[3px] rounded-xl bg-white/70 p-1 ring-1 ring-slate-100">
+                    {items.map((b) => (
+                      <OverviewChip key={b.id} b={b} lookup={lookup} color={colorOf(b.teacherId)} />
+                    ))}
+                  </div>
+                )
+              }
               if (mode === "teacher") {
                 const c = colorOf(entity.id)
                 return (
@@ -270,7 +310,7 @@ function Page({ entity, props }: { entity: { id: string; name: string }; props: 
       {/* Footer: teacher colour key on facility pages */}
       <footer className="flex shrink-0 items-center justify-between gap-3 text-[10.5px]">
         <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
-          {mode === "hall" &&
+          {mode !== "teacher" &&
             teachersHere.map((id) => {
               const c = colorOf(id)
               return (

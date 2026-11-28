@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Copy,
   FileDown,
+  LayoutGrid,
   Lock,
   MapPin,
   Users,
@@ -230,6 +231,13 @@ export default function SchedulePage() {
         <div>
           <div>{hallFilter !== "all" ? `מערכת של ${names.hall(hallFilter)}` : "לפי מתקן"}</div>
           <div className="text-xs text-muted-foreground">{hallFilter !== "all" ? "עמוד אחד" : "עמוד לכל מתקן"}</div>
+        </div>
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => exportPdf("all")} className="rounded-xl py-2.5">
+        <LayoutGrid />
+        <div>
+          <div>הכול בדף אחד</div>
+          <div className="text-xs text-muted-foreground">כל המורים וכל המתקנים</div>
         </div>
       </DropdownMenuItem>
     </>
